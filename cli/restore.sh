@@ -9,10 +9,11 @@
 #   starting   the exchange is finished: only the start is missing
 #   committed  only the former data is left to remove
 # With $origin (new, lost or nothing): the step to go back to, and $adopt: the
-# server replaces the former one.
+# server replaces the former one. $override: compose.override.yml comes from the
+# backup.
 RESTORE_STATE=$GADIA_DIR/restore.state
 RESTORE_ENV=$GADIA_DIR/restore.env
-origin='' adopt=''
+origin='' adopt='' override=''
 
 restore_step() {
   local step=''
@@ -29,17 +30,18 @@ flush() { sync "$1" 2>/dev/null || sync; }
 
 # On the disk before anything depends on it. Fails when the disk is full.
 set_step() {
-  printf 'step=%s\norigin=%s\nadopt=%s\n' "$1" "$origin" "$adopt" 2>/dev/null >"$RESTORE_STATE.new" || return 1
+  printf 'step=%s\norigin=%s\nadopt=%s\noverride=%s\n' "$1" "$origin" "$adopt" "$override" 2>/dev/null >"$RESTORE_STATE.new" || return 1
   flush "$RESTORE_STATE.new"
   mv "$RESTORE_STATE.new" "$RESTORE_STATE" || return 1
   flush "$GADIA_DIR"
 }
 
 read_restore() {
-  origin='' adopt=''
+  origin='' adopt='' override=''
   [ -f "$RESTORE_STATE" ] || return 0
   origin=$(sed -n 's/^origin=//p' "$RESTORE_STATE")
   adopt=$(sed -n 's/^adopt=//p' "$RESTORE_STATE")
+  override=$(sed -n 's/^override=//p' "$RESTORE_STATE")
 }
 
 # The databases cannot be exchanged from the one that is exchanged
@@ -165,6 +167,26 @@ recover() {
   esac
 }
 
+# A new server must not keep the secrets of the school. Its volumes are only
+# removed when nothing was ever written there.
+clean_new_server() {
+  local tables files
+  if [ -f "$ENV_FILE" ]; then
+    tables=$(database psql -U gadia -d gadia -Atc "select count(*) from pg_tables where schemaname = 'public'" 2>/dev/null) || tables=unknown
+    files=$(in_volume 'find files -type f 2>/dev/null | head -1') || files=unknown
+    if [ "$tables" = 0 ] && [ -z "$files" ]; then
+      compose down -v --remove-orphans || die "les conteneurs n'ont pas pu être supprimés. Relancez : gadia restore --cancel"
+    else
+      # Not started yet, there is no database to look at: nothing to remove
+      if [ -n "$(docker volume ls -q --filter "name=^${PROJECT}_db$")" ] || [ "$tables" != unknown ]; then
+        die "ce serveur a des données, ou sa base ne répond pas : rien n'a été supprimé. Démarrez la base avec docker start $PROJECT-db-1, puis relancez gadia restore --cancel"
+      fi
+    fi
+  fi
+  rm -f "$ENV_FILE" "$GADIA_DIR"/certs/*.pem
+  if [ -n "$override" ]; then rm -f "$GADIA_DIR/compose.override.yml"; fi
+}
+
 # "gadia restore --cancel"
 cancel_restore() {
   local step
@@ -187,6 +209,7 @@ cancel_restore() {
   rm -f "$RESTORE_ENV"
   case "$origin$step" in
     new*)
+      clean_new_server
       rm -f "$RESTORE_STATE"
       say "Restauration annulée. Ce serveur n'a pas de données : lancez gadia install, ou de nouveau gadia restore."
       ;;
@@ -487,6 +510,7 @@ restore() {
     fi
     if [ -f "$GADIA_DIR/restore/compose.override.yml" ] && [ ! -f "$GADIA_DIR/compose.override.yml" ]; then
       cp "$GADIA_DIR/restore/compose.override.yml" "$GADIA_DIR/"
+      override=1
     fi
     if [ "$origin" = new ] && [ "$backup_env" = "$RESTORE_ENV" ]; then adopt=$replace; fi
     set_step "$origin" || die "l'avancement n'a pas pu être écrit dans $GADIA_DIR."

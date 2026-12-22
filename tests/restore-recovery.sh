@@ -74,6 +74,7 @@ gadia install --yes --image "$image" --domain "$domain" --https proxy || fail "t
 echo PROOF=old >>"$env"
 write old
 gadia backup --to "$work/backups" --yes || fail "the backup should succeed"
+cp "$env" "$work/school.env"
 key=$(sed -n 's/^RESTIC_PASSWORD=//p' "$GADIA_DIR/backup.env")
 sed -i.bak 's/^PROOF=.*/PROOF=new/' "$env"
 rm "$env.bak"
@@ -135,7 +136,10 @@ END
   refused "--replace" restore --from "$work/backups" --yes
   holds new
 fi
-if [ "$part" = used ]; then exit 0; fi
+if [ "$part" = used ]; then
+  echo "Everything works."
+  exit 0
+fi
 
 echo "7. A new server, killed during the exchange"
 destroy
@@ -160,7 +164,11 @@ destroy
 broken kill " pg_restore " restore --from "$work/backups" --yes
 refused "restore --cancel" install --yes --image "$image" --domain "$domain" --https proxy
 gadia restore --cancel --yes || fail "giving up should work"
+[ ! -e "$env" ] || fail "the secrets of the school should be removed"
+[ -z "$(docker volume ls -q --filter "name=^${GADIA_PROJECT}_db$")" ] || fail "the empty database should be removed"
 gadia install --yes --image "$image" --domain "$domain" --https proxy || fail "the installation should succeed"
+
+if grep -q "$(sed -n "s/^APP_KEY=//p" "$work/school.env")" "$env"; then fail "the new server should have its own secrets"; fi
 
 echo "10. Files in S3 are not shared with a trial server"
 gadia backup --to "$work/s3" --yes || fail "the backup should succeed"

@@ -413,7 +413,7 @@ lock() {
   fi
   echo "$$ $boot" >"$GADIA_DIR/.lock/pid"
   on_exit unlock
-  restic_name=(--name "$PROJECT-restic")
+  restic_label=(--label "$TOOL_LABEL")
 }
 unlock() { rm -rf "$GADIA_DIR/.lock"; }
 

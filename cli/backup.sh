@@ -2,6 +2,7 @@
 # Backups, used by the "gadia" command. Everything goes into one encrypted
 # snapshot: /backup/{database.dump,config,manifest.json,data/files}.
 RESTIC_IMAGE=restic/restic:0.20.0@sha256:93999df80d4ac6cb148e82d2ef1fe6a81996f17ff535e772723538211b31555a
+TOOL_LABEL=net.gadia.tool=$PROJECT
 BACKUP_FILE=$GADIA_DIR/backup.env
 STATE_FILE=$GADIA_DIR/backup.state
 # Replaced while a new destination is tried
@@ -44,7 +45,7 @@ check_destination() {
 # helper <docker options...> <script>: a small Linux container with the volume
 # that holds a backup being prepared
 helper() {
-  docker run --rm --name "$PROJECT-helper" --network none --log-driver none --read-only --tmpfs /tmp \
+  docker run --rm --label "$TOOL_LABEL" --network none --log-driver none --read-only --tmpfs /tmp \
     --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER --security-opt no-new-privileges \
     -v "${PROJECT}_backup:/backup" "${@:1:$#-1}" --entrypoint sh "$RESTIC_IMAGE" -euc "${!#}"
 }
@@ -52,8 +53,9 @@ helper() {
 # restic_run <arguments...>, with more options for Docker in $restic_options
 restic_options=()
 restic_limit=86400
-# Only named with the lock held, to be found again after an interruption
-restic_name=()
+# Only labelled with the lock held, to be found again after an interruption.
+# A name would not do: Docker frees it a little after the container ends.
+restic_label=()
 restic_run() {
   local destination repository options=() arguments=(--retry-lock 5m)
   destination=$(backup_setting GADIA_BACKUP)
@@ -69,7 +71,7 @@ restic_run() {
       arguments+=(-o "sftp.args=-i /ssh/id_ed25519 -o UserKnownHostsFile=/ssh/known_hosts -o StrictHostKeyChecking=accept-new -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=30")
       ;;
   esac
-  docker run --rm ${restic_name[@]+"${restic_name[@]}"} --hostname "$(backup_setting GADIA_SERVER)" --log-driver none \
+  docker run --rm ${restic_label[@]+"${restic_label[@]}"} --hostname "$(backup_setting GADIA_SERVER)" --log-driver none \
     --read-only --tmpfs /tmp --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER \
     --security-opt no-new-privileges --env-file "$backup_env" -e "RESTIC_REPOSITORY=$repository" \
     -e RESTIC_CACHE_DIR=/cache -v "${PROJECT}_backup:/backup" -v "${PROJECT}_backup-cache:/cache" \
@@ -116,7 +118,10 @@ unreachable() {
 
 # Stops what an interrupted command left behind
 clean_tools() {
-  docker rm -f "$PROJECT-restic" "$PROJECT-helper" >/dev/null 2>&1 || true
+  local containers
+  containers=$(docker ps -aq --filter "label=$TOOL_LABEL") || return 0
+  # shellcheck disable=SC2086 # one word for each container
+  [ -z "$containers" ] || docker rm -f $containers >/dev/null 2>&1 || true
 }
 clean_staging() {
   clean_tools
@@ -330,7 +335,8 @@ check_owner() {
   die "un autre serveur sauvegarde maintenant dans $(backup_setting GADIA_BACKUP). Si celui-ci doit prendre sa place, lancez : gadia backup --to $(backup_setting GADIA_BACKUP)"
 }
 
-# verify <check options...>: damage stays known until everything is read again
+# verify <check options...>: damage stays known until everything is read again.
+# Returns 1 when the destination could not be read.
 verify() {
   local cause
   if restic_try check "$@"; then
@@ -342,7 +348,7 @@ verify() {
   find_repository
   if [ $repository != ready ]; then
     warn "la destination n'a pas pu être contrôlée : $cause"
-    return 0
+    return 1
   fi
   state_set damaged "$(date +%s)"
   die_damaged
@@ -391,7 +397,7 @@ run_backup() {
   local checked
   checked=$(state_get check)
   if [ $((now - ${checked:-0})) -ge $((7 * 86400)) ]; then
-    if [ -n "$(state_get damaged)" ]; then verify --read-data; else verify --read-data-subset=5%; fi
+    if [ -n "$(state_get damaged)" ]; then verify --read-data || true; else verify --read-data-subset=5% || true; fi
   fi
   [ -z "$(state_get damaged)" ] || die_damaged
   LAST_ERROR=
@@ -455,8 +461,8 @@ backup() {
     say "Lecture de toutes les sauvegardes…"
     unlock_repository
     if [ -n "$(state_get damaged)" ]; then check=damaged; fi
-    verify --read-data
-    [ -n "$(state_get damaged)" ] || say "Les sauvegardes sont en bon état."
+    verify --read-data || die "le contrôle n'est pas terminé. Relancez : gadia backup --check"
+    say "Les sauvegardes sont en bon état."
     if [ "$check" = damaged ]; then state_set error ''; fi
     return 0
   fi
@@ -495,6 +501,9 @@ find_alert() {
   if [ ! -f "$BACKUP_FILE" ]; then
     alert="aucune destination n'est réglée"
     advice="Lancez : gadia backup --to <destination>"
+  elif [ -n "$(state_get damaged)" ]; then
+    alert="la destination est abîmée"
+    advice="Choisissez une nouvelle destination avec gadia backup --to, ou contrôlez-la de nouveau avec gadia backup --check"
   elif [ -n "$error" ]; then
     alert="le dernier essai a échoué : $error"
     advice="Une fois la cause réglée, lancez : gadia backup"
