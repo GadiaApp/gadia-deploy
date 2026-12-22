@@ -298,7 +298,10 @@ check_dns() {
 
 # replace <file> <mode>: with the standard input. In one go: an interruption leaves one or the other
 replace() {
-  cat >"$1.new" && chmod "$2" "$1.new" && mv "$1.new" "$1"
+  cat >"$1.new" && chmod "$2" "$1.new" || return 1
+  # Otherwise a power cut could leave an empty file under the final name
+  flush "$1.new"
+  mv "$1.new" "$1"
 }
 
 # write_program <folder>: the files that belong to a version of Gadia. The
@@ -394,14 +397,23 @@ is_ready() {
   ' >/dev/null 2>&1
 }
 
+not_started() {
+  # The message of a failed migration comes before many lines of details
+  compose logs --no-color --tail 60 migrate >&2 || true
+  compose logs --no-color --tail 20 web worker >&2 || true
+  die "Gadia n'a pas démarré. Les derniers messages sont ci-dessus."
+}
+
 start() {
-  local deadline=$((SECONDS + TIMEOUT))
-  if ! compose up -d --wait --wait-timeout "$TIMEOUT" --remove-orphans; then
-    # The message of a failed migration comes before many lines of details
-    compose logs --no-color --tail 60 migrate >&2 || true
-    compose logs --no-color --tail 20 web worker >&2 || true
-    die "Gadia n'a pas démarré. Les derniers messages sont ci-dessus."
-  fi
+  local deadline container
+  compose up -d --wait --wait-timeout "$TIMEOUT" --remove-orphans db || not_started
+  # Without a limit: it may take long on a large database
+  compose up -d --no-deps migrate || not_started
+  container=$(compose ps -aq migrate) && [ "$(docker wait "$container")" = 0 ] || not_started
+  # Before "web", so that visitors only reach a version that works
+  compose up -d --wait --wait-timeout "$TIMEOUT" --no-deps worker || not_started
+  compose up -d --wait --wait-timeout "$TIMEOUT" --remove-orphans || not_started
+  deadline=$((SECONDS + TIMEOUT))
   # Caddy only reads the certificate when it starts
   if [ -n "${restart_caddy:-}" ]; then
     compose restart caddy

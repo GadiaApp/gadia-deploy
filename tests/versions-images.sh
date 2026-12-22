@@ -53,9 +53,10 @@ write() {
 # Nothing is left of the update
 clean() {
   local name
-  for name in update program.previous restore.state gadia.env.previous gadia.env.new; do
+  for name in update program.previous restore.state gadia.env.previous gadia.env.restored gadia.env.new; do
     [ ! -e "$GADIA_DIR/$name" ] || fail "$name should be removed"
   done
   [ "$(docker exec "$GADIA_PROJECT-db-1" psql -U gadia -d postgres -Atc "select count(*) from pg_database where datname like 'gadia%'")" = 1 ] ||
     fail "only one database should be left"
+  [ "$(in_files 'ls -A')" = files ] || fail "only one folder of files should be left"
 }

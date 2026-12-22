@@ -34,8 +34,9 @@ jobs:
           "restore-recovery.sh gadia:dev used" "restore-recovery.sh gadia:dev new"
       - name: Update
         run: >
-          tests/parallel.sh update.sh versions.sh
+          tests/parallel.sh update.sh
           "update-failures.sh gadia:dev version" "update-failures.sh gadia:dev interrupted"
+          "update-failures.sh gadia:dev start" "oldest-compose.sh versions.sh"
       - name: Install as on a real server
         run: |
           sudo cli/gadia install --yes --image gadia:dev --domain gadia.example.com --https proxy

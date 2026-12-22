@@ -44,7 +44,8 @@ find_version() {
   image=$(setting GADIA_IMAGE) url=$(setting GADIA_UPDATE_URL)
   # A list never makes a command wait for the download of an image
   docker image inspect "$image" >/dev/null 2>&1 || return 1
-  found=$(docker run --rm --label "$TOOL_LABEL" --log-driver none --read-only --cap-drop ALL --entrypoint node "$image" -e "$COMPARE_VERSIONS"'
+  found=$(docker run --rm --label "$TOOL_LABEL" --log-driver none --read-only --cap-drop ALL --entrypoint timeout "$image" \
+    -s KILL 5 node -e "$COMPARE_VERSIONS"'
     const [url, current] = process.argv.slice(1)
     const stable = (version) => typeof version === "string" && /^\d{1,9}\.\d{1,9}\.\d{1,9}$/.test(version)
     const image = /^[a-z0-9][a-z0-9.:\/_-]*@sha256:[0-9a-f]{64}$/
@@ -78,7 +79,7 @@ extract_program() {
   mkdir -p "$2" || return 1
   container=$(docker create --label "$TOOL_LABEL" "$1") || return 1
   docker cp -q "$container:/usr/local/share/gadia/." "$2" 2>/dev/null || code=1
-  docker rm -f "$container" >/dev/null 2>&1 || true
+  docker rm -fv "$container" >/dev/null 2>&1 || true
   [ $code = 0 ] && [ -f "$2/cli/gadia" ] && [ -f "$2/compose/compose.yml" ] && [ -f "$2/compose/caddy/common.caddy" ]
 }
 
@@ -101,6 +102,8 @@ save_program() {
 
 # Nothing is copied before this point: the school can still use Gadia
 copy_data() {
+  # Of an older update: going back must not use it
+  rm -rf "$GADIA_DIR/program.previous" || return 1
   compose stop web worker || return 1
   set_step swapping || {
     warn "l'avancement de la mise à jour n'a pas pu être écrit. Le disque est peut-être plein."
@@ -129,7 +132,11 @@ finish_update() {
 
 abandon_update() {
   rm -rf "$UPDATE_DIR"
-  if [ -z "$(restore_step)" ]; then rm -f "$ENV_FILE.restored"; fi
+  if [ -z "$(restore_step)" ]; then
+    rm -f "$ENV_FILE.restored"
+  else
+    warn "la mise à jour n'est pas terminée. Pour remettre Gadia en marche : gadia start"
+  fi
 }
 
 confirm_update() {
@@ -204,13 +211,15 @@ update() {
   domain=$(setting GADIA_DOMAIN) https=$(setting GADIA_HTTPS)
   http_port=$(setting GADIA_HTTP_PORT) https_port=$(setting GADIA_HTTPS_PORT) local_port=$(setting GADIA_LOCAL_PORT)
   write_settings "$ENV_FILE" "$ENV_FILE.restored"
+  # Named by compose.yml: older versions of Compose want it even here
+  : >"$UPDATE_DIR/compose/gadia.env"
   restic=$(sed -n 's/^RESTIC_IMAGE=//p' "$UPDATE_DIR/cli/backup.sh")
   (GADIA_DIR=$UPDATE_DIR/compose ENV_FILE=$ENV_FILE.restored RESTIC_IMAGE=${restic:-$RESTIC_IMAGE} && pull_components)
   size=$(admin -Atc "select pg_database_size('gadia') / 1024") || die "la base de données ne répond pas. Lancez : gadia start"
   [ "$(free_kb "$GADIA_DIR")" -ge $((size + 1024 * 1024)) ] ||
     die "il n'y a pas assez de place sur le disque. Il faut $((size / 1024 / 1024 + 2)) Go libres."
-  if has_database gadia_previous; then
-    die "une ancienne base existe encore (gadia_previous). Vérifiez-la, puis supprimez-la."
+  if has_database gadia_previous || ! in_volume '[ ! -e files.previous ]'; then
+    die "des données d'une ancienne opération existent encore (base gadia_previous, dossier files.previous). Vérifiez-les, puis supprimez-les."
   fi
 
   if [ -n "$skip_backup" ]; then

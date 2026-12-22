@@ -100,7 +100,7 @@ roll_back() {
   [ "$(restore_step)" = swapping ] || set_step swapping ||
     die "l'avancement n'a pas pu être écrit dans $GADIA_DIR. Le disque est peut-être plein. $again"
   # First, since the former version comes with its own files for Compose
-  if [ -d "$GADIA_DIR/program.previous" ]; then
+  if [ "$kind" = update ] && [ -d "$GADIA_DIR/program.previous" ]; then
     write_program "$GADIA_DIR/program.previous" || die "les fichiers de la version précédente n'ont pas pu être remis en place. $again"
   fi
   if [ "$kind" = update ] && [ "$(setting GADIA_HTTPS)" != proxy ]; then restart_caddy=1; fi
@@ -122,9 +122,9 @@ roll_back() {
   if [ "$origin" != lost ]; then
     set_password || die "le mot de passe de la base n'a pas pu être remis en place. $again"
   fi
-  if [ -n "$origin" ]; then set_step "$origin" || die "l'avancement n'a pas pu être écrit. $again"; else rm -f "$RESTORE_STATE"; fi
   forget_restored
   rm -rf "$GADIA_DIR/program.previous" "$UPDATE_DIR"
+  if [ -n "$origin" ]; then set_step "$origin" || die "l'avancement n'a pas pu être écrit. $again"; else rm -f "$RESTORE_STATE"; fi
 }
 
 forget_restored() {
@@ -152,10 +152,9 @@ commit() {
     say "Les sauvegardes continuent dans $(backup_setting GADIA_BACKUP). Ne remettez pas l'ancien serveur en marche."
   fi
   if [ "$kind" = update ]; then finish_update; fi
-  rm -rf "$GADIA_DIR/restore"
+  rm -rf "$GADIA_DIR/restore" "$GADIA_DIR/program.previous"
   rm -f "$RESTORE_ENV" "$ENV_FILE.previous"
   rm -f "$RESTORE_STATE"
-  rm -rf "$GADIA_DIR/program.previous"
   link_command
   [ -f "$BACKUP_FILE" ] || warn "ce serveur n'est pas sauvegardé. Pour choisir où : gadia backup --to <destination>"
 }

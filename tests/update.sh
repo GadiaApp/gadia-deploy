@@ -85,4 +85,13 @@ before=$(started)
 gadia update --yes --image "$new" || fail "the command should succeed"
 [ "$before" = "$(started)" ] || fail "Gadia should not have restarted"
 
+echo "4. Another version fails: Caddy also takes its former files back"
+next_version 0.3.0 "gadia-worker:$$" 'RUN sed -i "s|exec node ace.js worker|exit 1|" /usr/local/bin/gadia-entrypoint'
+if gadia update --yes --skip-backup --image "gadia-worker:$$"; then fail "the update should fail"; fi
+ready || fail "Gadia should answer"
+[ "$(image_setting)" = "$new" ] || fail "the former version should be used"
+if docker exec "$GADIA_PROJECT-caddy-1" grep -q '^# 0.3.0$' /etc/caddy/common.caddy; then fail "Caddy should have the former files"; fi
+[ "$(value)" = kept ] || fail "the data should be kept"
+clean
+
 echo "OK"
