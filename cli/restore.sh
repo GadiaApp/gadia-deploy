@@ -183,13 +183,17 @@ clean_new_server() {
       fi
     fi
   fi
-  rm -f "$ENV_FILE" "$GADIA_DIR"/certs/*.pem
+  # With the copy of the backup, which holds the same secrets
+  docker volume rm -f "${PROJECT}_backup" "${PROJECT}_backup-cache" >/dev/null ||
+    die "la copie de la sauvegarde n'a pas pu être supprimée. Relancez : gadia restore --cancel"
+  rm -f "$ENV_FILE" "$ENV_FILE.new" "$ENV_FILE".restored* "$ENV_FILE".previous* "$RESTORE_STATE.new" "$GADIA_DIR"/certs/*.pem
   if [ -n "$override" ]; then rm -f "$GADIA_DIR/compose.override.yml"; fi
 }
 
 # "gadia restore --cancel"
 cancel_restore() {
   local step
+  clean_tools
   step=$(restore_step)
   read_restore
   case "$step" in
@@ -201,10 +205,10 @@ cancel_restore() {
         ask "Revenir aux données précédentes ? (oui/non)" non
         case "$(lower "$answer")" in oui | o) ;; *) die "rien n'a changé. Pour annuler la restauration, répondez oui." ;; esac
       fi
-      clean_tools
       roll_back
       ;;
   esac
+  clean_staging
   rm -rf "$GADIA_DIR/restore"
   rm -f "$RESTORE_ENV"
   case "$origin$step" in

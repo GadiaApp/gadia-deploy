@@ -161,10 +161,11 @@ clean
 
 echo "9. Giving up on a new server"
 destroy
-broken kill " pg_restore " restore --from "$work/backups" --yes
+broken kill "stop web worker" restore --from "$work/backups" --yes
 refused "restore --cancel" install --yes --image "$image" --domain "$domain" --https proxy
 gadia restore --cancel --yes || fail "giving up should work"
-[ ! -e "$env" ] || fail "the secrets of the school should be removed"
+[ -z "$(ls -d "$env"* "$GADIA_DIR"/restore* 2>/dev/null)" ] || fail "the secrets of the school should be removed"
+[ -z "$(docker volume ls -q --filter "name=^${GADIA_PROJECT}_backup")" ] || fail "the copy of the backup should be removed"
 [ -z "$(docker volume ls -q --filter "name=^${GADIA_PROJECT}_db$")" ] || fail "the empty database should be removed"
 gadia install --yes --image "$image" --domain "$domain" --https proxy || fail "the installation should succeed"
 
