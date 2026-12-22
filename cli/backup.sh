@@ -452,7 +452,7 @@ backup() {
   fi
   lock
   if [ -n "$(restore_step)" ]; then
-    state_set error "une restauration n'est pas terminée"
+    state_set error "une restauration ou une mise à jour n'est pas terminée"
     check_restored
   fi
   if [ -n "$check" ]; then

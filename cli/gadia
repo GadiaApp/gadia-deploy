@@ -40,6 +40,12 @@ Utilisation : gadia <commande>
   stop      Arrête Gadia, sans perdre de données
   status    Affiche la version et l'état des services
   doctor    Cherche les problèmes et propose une correction
+  update    Installe une version plus récente. Si elle ne fonctionne pas, l'ancienne
+            revient avec ses données
+            --image I                  image de cette version
+            --skip-backup              ne fait pas de sauvegarde avant
+            --cancel                   revient à l'ancienne version après une interruption
+            --yes                      ne pose aucune question
   backup    Sauvegarde Gadia
             --to D                     choisit la destination : /dossier,
                                        s3:https://hôte/seau ou sftp:utilisateur@hôte:/dossier
@@ -83,6 +89,8 @@ on_exit() {
 . "$(script_dir)/backup.sh"
 # shellcheck source-path=SCRIPTDIR source=restore.sh
 . "$(script_dir)/restore.sh"
+# shellcheck source-path=SCRIPTDIR source=update.sh
+. "$(script_dir)/update.sh"
 
 # setting <name>: value written in gadia.env
 setting() {
@@ -319,7 +327,7 @@ write_program() {
     }
     { print }' "$1/cli/gadia" >"$GADIA_DIR/bin/gadia.tmp" || return 1
   replace "$GADIA_DIR/bin/gadia" 755 <"$GADIA_DIR/bin/gadia.tmp" || return 1
-  rm -f "$GADIA_DIR/bin/gadia.tmp"
+  rm -f "$GADIA_DIR/bin/gadia.tmp" "$GADIA_DIR/bin/backup.sh" "$GADIA_DIR/bin/restore.sh"
 }
 
 write_files() {
@@ -389,7 +397,9 @@ is_ready() {
 start() {
   local deadline=$((SECONDS + TIMEOUT))
   if ! compose up -d --wait --wait-timeout "$TIMEOUT" --remove-orphans; then
-    compose logs --tail 20 migrate web worker >&2 || true
+    # The message of a failed migration comes before many lines of details
+    compose logs --no-color --tail 60 migrate >&2 || true
+    compose logs --no-color --tail 20 web worker >&2 || true
     die "Gadia n'a pas démarré. Les derniers messages sont ci-dessus."
   fi
   # Caddy only reads the certificate when it starts
@@ -488,6 +498,10 @@ install() {
   [ -n "$image" ] || die "indiquez l'image à utiliser avec --image."
   docker image inspect "$image" >/dev/null 2>&1 || docker pull -q "$image" >/dev/null 2>&1 ||
     die "l'image $image est introuvable."
+  # Its migrations could not be undone
+  if [ -f "$ENV_FILE" ] && [ "$image" != "$(setting GADIA_IMAGE)" ] && [ "$(version_of "$image")" != "$(version_of "$(setting GADIA_IMAGE)")" ]; then
+    die "Gadia est déjà installé dans une autre version. Pour en changer : gadia update --image $image"
+  fi
   if [ ! -f "$ENV_FILE" ] && docker volume inspect "${PROJECT}_db" >/dev/null 2>&1; then
     die "une base de données de Gadia existe, mais $ENV_FILE a disparu. Remettez ce fichier en place : de nouveaux secrets rendraient les données illisibles."
   fi
@@ -579,7 +593,7 @@ state() {
 
 status() {
   local service state code=0 alert advice
-  say "Version : $(docker image inspect "$(setting GADIA_IMAGE)" --format '{{index .Config.Labels "org.opencontainers.image.version"}}' 2>/dev/null || echo inconnue)"
+  say "Version : $(version_of "$(setting GADIA_IMAGE)" || echo inconnue)"
   say "Adresse : https://$(setting GADIA_DOMAIN)"
   say "Sauvegarde : $(backup_summary)"
   find_alert
@@ -746,7 +760,7 @@ case "$command" in
     check_docker
     restore "$@"
     ;;
-  start | stop | logs | status | doctor | backup)
+  start | stop | logs | status | doctor | backup | update)
     check_docker
     check_installed
     case "$command" in
@@ -768,6 +782,7 @@ case "$command" in
       status) status ;;
       doctor) doctor ;;
       backup) backup "$@" ;;
+      update) update "$@" ;;
     esac
     ;;
   help | -h | --help) usage ;;
