@@ -118,6 +118,14 @@ docker cp -q "$pebble:/test/certs/pebble.minica.pem" "$work/certs/pebble.pem"
 docker rm "$pebble" >/dev/null
 chmod 644 "$work/certs/pebble.pem"
 
+echo "0. New volumes can be created many times without a collision"
+settings proxy
+files=(-f "$work/compose.yml" -f "$work/compose.proxy.yml")
+for _ in $(seq 1 25); do
+  dc create >"$work/log" 2>&1 || { cat "$work/log"; fail "the containers should be created"; }
+  dc down -v >/dev/null 2>&1
+done
+
 echo "1. Everything starts, with an automatic certificate"
 settings auto
 files=(-f "$work/compose.yml" -f "$work/compose.https.yml" -f "$work/test.yml")
