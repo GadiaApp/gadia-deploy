@@ -38,7 +38,7 @@ Tout se trouve dans `/opt/gadia` :
 - `compose.override.yml` : à créer pour adapter Compose. Gadia ne le modifie jamais.
 - Les autres fichiers sont remplacés par Gadia : ne pas les modifier.
 
-Avec un proxy existant, celui-ci doit envoyer les requêtes vers `http://127.0.0.1:3333` et **remplacer** l'en-tête `X-Forwarded-For` par l'adresse du visiteur. S'il se contente de la compléter, un visiteur peut cacher son adresse.
+Avec un proxy existant, celui-ci doit envoyer les requêtes vers `http://127.0.0.1:3333` et indiquer l'adresse du visiteur dans l'en-tête `X-Forwarded-For`. Sinon, toute l'école partage une seule limite de débit.
 
 ## L'image
 

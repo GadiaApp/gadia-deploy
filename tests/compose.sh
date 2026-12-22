@@ -176,5 +176,9 @@ files=(-f "$work/compose.yml" -f "$work/compose.proxy.yml")
 dc up -d --wait --remove-orphans >"$work/log" 2>&1 || { cat "$work/log"; fail "the services should start"; }
 [ "$(published)" = "127.0.0.1:13333>3333/tcp " ] || fail "unexpected ports: $(published)"
 curl -fsS -o /dev/null http://127.0.0.1:13333/api/health/ready || fail "the local port should answer"
+# The existing proxy adds the real address after the one made up by a pupil
+curl -fsS -o /dev/null -H "X-Forwarded-For: 9.9.9.9, 192.168.1.10" "http://127.0.0.1:13333/api?from=pupil"
+address=$(sql "select meta->>'ip' from audit_logs where meta->>'query' like '%pupil%'")
+[ "$address" = 192.168.1.0 ] || fail "the made-up address should be ignored, not $address"
 
 echo "OK"

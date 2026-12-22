@@ -376,7 +376,7 @@ install() {
   link_command
   say "Gadia fonctionne : https://$domain"
   if [ "$https" = proxy ]; then
-    say "Votre proxy doit envoyer les requêtes vers http://127.0.0.1:$local_port et remplacer l'en-tête X-Forwarded-For par l'adresse du visiteur."
+    say "Votre proxy doit envoyer les requêtes vers http://127.0.0.1:$local_port et indiquer l'adresse du visiteur dans l'en-tête X-Forwarded-For."
   fi
   say "Conservez une copie de $ENV_FILE en lieu sûr : sans ce fichier, les données sont perdues."
 }
