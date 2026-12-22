@@ -129,7 +129,7 @@ docker run --rm -i --network none -e RESTIC_PASSWORD="$password" -e RESTIC_REPOS
 sed -i.bak 's/^check=.*/check=1/' "$state"
 gadia backup || fail "the backup should succeed"
 kept=$(snapshots "$work/one")
-[ "$kept" -ge 11 ] && [ "$kept" -le 20 ] || fail "about 17 backups should be kept, not $kept"
+[[ $kept =~ ^(1[1-9]|20)$ ]] || fail "about 17 backups should be kept, not $kept"
 [ "$(sed -n 's/^check=//p' "$state")" -gt 1 ] || fail "the backups should be checked each week"
 
 echo "9. A damaged destination is reported"
