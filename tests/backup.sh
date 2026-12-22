@@ -24,6 +24,7 @@ gadia() { PATH="$work/bin:$PATH" "$root/cli/gadia" "$@" >"$work/out" 2>&1; }
 
 value() { sed -n "s/^$1=//p" "$backup_env"; }
 snapshots() { restic_in "$1" snapshots --json --tag gadia | grep -o '"short_id"' | wc -l | tr -d ' '; }
+locks() { docker run --rm -v "$work/one:/repo" --entrypoint ls "$restic" /repo/locks; }
 size() { docker run --rm -v "$1:/repo" --entrypoint du "$restic" -sk /repo | cut -f1; }
 
 gadia install --yes --image "$image" --domain "$domain" --https proxy || fail "the installation should succeed"
@@ -113,11 +114,11 @@ server=$(value GADIA_SERVER)
 docker run -d --name "$GADIA_PROJECT-restic" --hostname "$server" --network none -e RESTIC_PASSWORD="$password" \
   -e RESTIC_REPOSITORY=/repo -v "$work/one:/repo" --entrypoint sh "$restic" \
   -c 'sleep 60 | restic backup --no-cache --tag incomplete --stdin' >/dev/null
-for _ in $(seq 1 50); do [ -z "$(ls "$work/one/locks")" ] || break; sleep 0.2; done
-[ -n "$(ls "$work/one/locks")" ] || fail "there should be a lock"
+for _ in $(seq 1 30); do [ -z "$(locks)" ] || break; sleep 0.2; done
+[ -n "$(locks)" ] || fail "there should be a lock"
 gadia backup || fail "the next backup should succeed"
 [ "$(snapshots "$work/one")" = 3 ] || fail "there should be three backups"
-[ -z "$(ls "$work/one/locks")" ] || fail "no lock should be left"
+[ -z "$(locks)" ] || fail "no lock should be left"
 
 echo "8. Old backups are removed: 7 days, 4 weeks, 12 months"
 for days in $(seq 1 20) 45 75 105 500 900; do

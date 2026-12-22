@@ -53,8 +53,7 @@ grep -q "annulée" "$work/out" || fail "the restoration should be cancelled"
 RESTIC_PASSWORD=ABCD-ABCD refused "clé" restore --from "$work/backups" --yes --replace
 refused "image" restore --yes --replace --image gadia-nothing:0
 refused "introuvable" restore --yes --replace --snapshot 00000000
-cp -R "$work/backups" "$work/damaged" 2>/dev/null ||
-  docker run --rm -v "$work:/work" --entrypoint cp "$restic" -a /work/backups /work/damaged
+docker run --rm -v "$work:/work" --entrypoint cp "$restic" -a /work/backups /work/damaged
 docker run --rm -v "$work/damaged:/repo" --entrypoint sh "$restic" -c '
   for f in $(find /repo/data -type f -size +8k); do chmod 600 $f; dd if=/dev/zero of=$f bs=1 count=64 conv=notrunc 2>/dev/null; done'
 refused "abîmée" restore --from "$work/damaged" --yes --replace

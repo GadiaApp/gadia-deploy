@@ -28,10 +28,19 @@ jobs:
           RESTART_DOCKER: 1
       - run: tests/install.sh
       - run: tests/doctor.sh
-      - run: tests/backup.sh
-      - run: tests/destinations.sh
-      - run: tests/restore.sh
-      - run: tests/restore-failures.sh
+      - name: Backup and restore
+        run: |
+          code=0
+          for name in backup destinations restore restore-failures; do
+            tests/$name.sh >"$RUNNER_TEMP/$name.log" 2>&1 &
+            pids="${pids:-} $!"
+          done
+          for pid in $pids; do wait "$pid" || code=1; done
+          for name in backup destinations restore restore-failures; do
+            echo "== $name"
+            cat "$RUNNER_TEMP/$name.log"
+          done
+          exit $code
       - name: Install as on a real server
         run: |
           sudo cli/gadia install --yes --image gadia:dev --domain gadia.example.com --https proxy
