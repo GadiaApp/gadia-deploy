@@ -21,19 +21,7 @@ chmod +x "$work/bin/docker"
 
 gadia() { PATH="$work/bin:$PATH" "$root/cli/gadia" "$@" >"$work/out" 2>&1; }
 
-# refused <expected message> <arguments...>
-refused() {
-  local expected=$1 code=0
-  shift
-  gadia "$@" </dev/null || code=$?
-  [ "$code" != 0 ] || fail "\"$*\" should be refused"
-  grep -qi -- "$expected" "$work/out" || fail "the message should mention: $expected"
-  cat "$work/out" >>"$work/all"
-}
-
-mode() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
 secrets() { grep -E '^(APP_KEY|MFA_KEY_BASE64|JWT_[A-Z_0-9]+|DB_PASSWORD)=' "$env" | sort; }
-sql() { docker exec "$GADIA_PROJECT-db-1" psql -U gadia -d gadia -Atc "$1"; }
 answers() {
   curl -ks -o /dev/null -w '%{http_code}' --resolve "$domain:$GADIA_HTTPS_PORT:127.0.0.1" \
     "https://$domain:$GADIA_HTTPS_PORT/api/health/ready"
@@ -161,7 +149,8 @@ gadia start || fail "start"
   fail "the proxies of the settings should be used"
 
 echo "7. Questions can be answered with the keyboard"
-printf '%s\n' "http://bad" "Lycee.Example.com" "3" | gadia install --image "$image" || fail "the answers should be accepted"
+printf '%s\n' "http://bad" "Lycee.Example.com" "3" "relative/folder" "" | gadia install --image "$image" || fail "the answers should be accepted"
+grep -q "destination n'est pas valide" "$work/out" || fail "a bad destination should be asked again"
 cat "$work/out" >>"$work/all"
 grep -q "^GADIA_DOMAIN=lycee.example.com$" "$env" || fail "the domain should change"
 curl -fs -o /dev/null "http://127.0.0.1:$GADIA_LOCAL_PORT/api/health/ready" || fail "the local port should answer"

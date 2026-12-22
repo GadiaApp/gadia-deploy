@@ -1,0 +1,12 @@
+[Unit]
+Description=Back up Gadia every night
+
+[Timer]
+OnCalendar=*-*-* 02:30:00
+# Servers that share a destination do not all start at once
+RandomizedDelaySec=1h
+# Catches up when the server was off
+Persistent=true
+
+[Install]
+WantedBy=timers.target

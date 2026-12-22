@@ -2,7 +2,7 @@
 
 Image officielle, Docker Compose, Helm et outils d'exploitation de Gadia.
 
-L'image n'est pas encore publiée : il faut la construire (voir plus bas). La sauvegarde et la mise à jour ne sont pas encore disponibles.
+L'image n'est pas encore publiée : il faut la construire (voir plus bas). La mise à jour n'est pas encore disponible.
 
 **Ne pas y mettre de vraies données pour l'instant.**
 
@@ -31,14 +31,58 @@ Ensuite :
 | `gadia logs web` | Journaux d'un service |
 | `gadia stop`, `gadia start` | Arrête et démarre, sans perdre de données |
 | `gadia install` | Change le domaine, le HTTPS ou le certificat |
+| `gadia backup` | Sauvegarde tout de suite, sans arrêter Gadia |
+| `gadia restore` | Remet en place une sauvegarde |
 
 Tout se trouve dans `/opt/gadia` :
 
 - `gadia.env` : les réglages et les secrets. **En garder une copie en lieu sûr** : sans ce fichier, les données sont perdues. Après une modification, lancer `gadia start`.
+- `backup.env` : l'accès aux sauvegardes et la clé de récupération.
 - `compose.override.yml` : à créer pour adapter Compose. Gadia ne le modifie jamais.
 - Les autres fichiers sont remplacés par Gadia : ne pas les modifier.
 
 Avec un proxy existant, celui-ci doit envoyer les requêtes vers `http://127.0.0.1:3333` et indiquer l'adresse du visiteur dans l'en-tête `X-Forwarded-For`. S'il y a un second proxy devant lui, ajouter son adresse dans `gadia.env` : `TRUSTED_PROXIES=loopback,uniquelocal,192.0.2.10`. Sinon, toute l'école partage une seule limite de débit.
+
+## Sauvegarder
+
+```bash
+sudo gadia backup --to sftp:gadia@serveur:/sauvegardes
+```
+
+| Destination | Forme |
+|---|---|
+| Dossier, par exemple un disque externe ou un partage réseau | `/mnt/sauvegardes` |
+| Stockage S3 | `s3:https://s3.exemple.fr/seau/dossier` |
+| Serveur SSH (SFTP) | `sftp:utilisateur@serveur:/dossier` |
+
+La commande crée la **clé de récupération**, l'affiche une fois et fait une première sauvegarde. Garder cette clé hors du serveur : sans elle, personne ne peut lire les sauvegardes si le serveur est perdu.
+
+Ensuite, Gadia se sauvegarde chaque nuit, vers 3 heures. Chaque sauvegarde est chiffrée et contient la base, les fichiers, les réglages et les secrets. Sont gardées : toutes celles des dernières 24 heures, puis une par jour pendant 7 jours, une par semaine pendant 4 semaines et une par mois pendant 12 mois. `gadia backup --list` les affiche, `gadia backup --check` les relit toutes, et `gadia doctor` prévient si elles s'arrêtent.
+
+À savoir :
+
+- **Choisir un autre endroit que ce serveur.** Sinon, une panne de disque emporte aussi les sauvegardes.
+- **Un serveur piraté peut effacer ses propres sauvegardes.** Activer le versionnage du seau S3, ou garder une seconde copie ailleurs.
+- **Fichiers dans S3** (`STORAGE_DISK=s3`) : seule la base est sauvegardée. Les fichiers doivent être protégés par le service S3. Un serveur d'essai est refusé, car il pourrait effacer ces fichiers.
+- **RGPD** : une donnée effacée dans Gadia reste jusqu'à 12 mois dans les sauvegardes. L'indiquer dans le registre des traitements.
+- En auto-hébergement, vérifier les sauvegardes relève de l'établissement. Essayer une restauration sur un autre serveur une fois par an.
+
+## Restaurer
+
+Sur un serveur neuf, avec Docker :
+
+```bash
+sudo cli/gadia restore --from sftp:gadia@serveur:/sauvegardes
+```
+
+La commande demande la clé de récupération et la sauvegarde à reprendre. Elle demande aussi si ce serveur remplace l'ancien :
+
+- **oui** : il continue les sauvegardes au même endroit. L'ancien serveur ne doit plus servir : ses sauvegardes sont refusées.
+- **non** : c'est un essai, il n'écrit rien dans les sauvegardes.
+
+Sur un serveur où Gadia fonctionne déjà, `sudo gadia restore` remplace ses données, après confirmation. Gadia reste disponible pendant le chargement et s'arrête seulement à la fin. En cas d'échec, les données précédentes reviennent. Après une coupure de courant, `gadia start` termine ou annule la restauration ; `gadia restore --cancel` revient aux données précédentes.
+
+Sans question (`--yes`), la clé est lue dans la variable `RESTIC_PASSWORD`.
 
 ## L'image
 
@@ -93,6 +137,11 @@ tests/build.sh             # vérifie ce qui est envoyé à Docker
 tests/compose.sh           # essaie Compose et chaque type de HTTPS
 tests/install.sh           # essaie l'installation
 tests/doctor.sh            # essaie le diagnostic
+tests/backup.sh            # essaie la sauvegarde
+tests/destinations.sh      # essaie S3, SFTP et la clé de récupération
+tests/restore.sh           # essaie la restauration
+tests/restore-failures.sh  # essaie les restaurations interrompues
+tests/restore-recovery.sh  # essaie les pannes pendant l'échange des données
 ```
 
 `versions.json` fixe la version de Gadia et les commits exacts qui la composent.

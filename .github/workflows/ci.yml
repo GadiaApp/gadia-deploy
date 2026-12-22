@@ -16,10 +16,10 @@ jobs:
         # Real machines for both architectures, without emulation
         runner: [ubuntu-latest, ubuntu-24.04-arm]
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
-      - run: shellcheck image/entrypoint.sh scripts/build.sh cli/gadia tests/*.sh
+      - run: shellcheck -x image/entrypoint.sh scripts/build.sh cli/gadia tests/*.sh
       - run: tests/build.sh
       - run: scripts/build.sh
       - run: tests/image.sh
@@ -28,8 +28,41 @@ jobs:
           RESTART_DOCKER: 1
       - run: tests/install.sh
       - run: tests/doctor.sh
+      - name: Backup and restore
+        run: |
+          names='backup destinations restore restore-failures recovery-used recovery-new'
+          code=0
+          for name in $names; do
+            case $name in
+              recovery-*) command=(tests/restore-recovery.sh gadia:dev "${name#*-}") ;;
+              *) command=("tests/$name.sh") ;;
+            esac
+            "${command[@]}" >"$RUNNER_TEMP/$name.log" 2>&1 &
+            pids="${pids:-} $!"
+          done
+          for pid in $pids; do wait "$pid" || code=1; done
+          for name in $names; do
+            echo "== $name"
+            cat "$RUNNER_TEMP/$name.log"
+          done
+          exit $code
       - name: Install as on a real server
         run: |
           sudo cli/gadia install --yes --image gadia:dev --domain gadia.example.com --https proxy
           sudo gadia status
           curl -fsS http://127.0.0.1:3333/api/health/ready
+      - name: Back up, lose the server, and restore it
+        run: |
+          sudo gadia backup --to /srv/backups --yes
+          systemctl is-active gadia-backup.timer
+          sudo systemctl start gadia-backup.service
+          sudo gadia backup --list
+          key=$(sudo sed -n 's/^RESTIC_PASSWORD=//p' /opt/gadia/backup.env)
+          docker ps -aq | xargs docker rm -fv
+          docker volume ls -q | xargs docker volume rm
+          sudo rm -rf /opt/gadia
+          sudo systemctl disable --now gadia-backup.timer
+          sudo RESTIC_PASSWORD="$key" cli/gadia restore --from /srv/backups --yes --replace
+          curl -fsS http://127.0.0.1:3333/api/health/ready
+          systemctl is-active gadia-backup.timer
+          sudo systemctl start gadia-backup.service

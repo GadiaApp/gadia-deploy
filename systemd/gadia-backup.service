@@ -1,0 +1,12 @@
+[Unit]
+Description=Back up Gadia
+Documentation=https://github.com/GadiaApp/gadia-deploy
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/gadia/bin/gadia backup
+# The first backup of a large school takes a while
+TimeoutStartSec=infinity
+Nice=10
