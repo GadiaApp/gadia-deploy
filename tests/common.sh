@@ -7,13 +7,17 @@ domain=ecole.example.com
 export GADIA_DIR=$work/gadia GADIA_PROJECT="gadia-install-$$"
 export GADIA_HTTP_PORT=28080 GADIA_HTTPS_PORT=28443 GADIA_LOCAL_PORT=23333
 env=$GADIA_DIR/gadia.env
+restic=$(sed -n 's/^RESTIC_IMAGE=//p' "$root/cli/backup.sh")
 
 finish() {
   docker ps -aq --filter "label=com.docker.compose.project=$GADIA_PROJECT" | xargs docker rm -fv >/dev/null 2>&1 || true
-  docker rm -f "$GADIA_PROJECT-busy" >/dev/null 2>&1 || true
+  for name in busy s3 sftp restic; do docker rm -fv "$GADIA_PROJECT-$name" >/dev/null 2>&1 || true; done
   for kind in volume network; do
     docker $kind ls -q --filter "label=com.docker.compose.project=$GADIA_PROJECT" | xargs docker $kind rm >/dev/null 2>&1 || true
   done
+  docker volume ls -q --filter "name=^${GADIA_PROJECT}_" | xargs docker volume rm >/dev/null 2>&1 || true
+  # The backups in a folder belong to root
+  docker run --rm -v "$work:/work" --entrypoint find "$restic" /work -mindepth 1 -delete >/dev/null 2>&1 || true
   rm -rf "$work"
 }
 trap finish EXIT
@@ -23,4 +27,27 @@ fail() {
   echo "FAILED: $1"
   [ ! -s "$work/out" ] || tail -30 "$work/out"
   exit 1
+}
+
+sql() { docker exec -i "$GADIA_PROJECT-db-1" psql -qU gadia -d gadia -v ON_ERROR_STOP=1 -Atc "$1"; }
+mode() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
+# in_files <script>: runs it in the volume of the files, as the application
+in_files() { docker run --rm -u 1000:1000 -v "${GADIA_PROJECT}_files:/data" -w /data --entrypoint sh "$restic" -ec "$1"; }
+
+# refused <expected message> <arguments...>
+refused() {
+  local expected=$1 code=0
+  shift
+  gadia "$@" </dev/null || code=$?
+  [ "$code" != 0 ] || fail "\"$*\" should be refused"
+  grep -qi -- "$expected" "$work/out" || fail "the message should mention: $expected"
+  cat "$work/out" >>"$work/all"
+}
+
+# restic_in <folder> <arguments...>: reads the backups without the command
+restic_in() {
+  local folder=$1
+  shift
+  docker run --rm --network none -e RESTIC_PASSWORD="$(sed -n 's/^RESTIC_PASSWORD=//p' "$GADIA_DIR/backup.env")" \
+    -e RESTIC_REPOSITORY=/repo -v "$folder:/repo" "$restic" --no-cache "$@"
 }

@@ -3,14 +3,15 @@
 set -euo pipefail
 
 # Folder above the one of this script: the sources, or an installation
-source_dir() {
+script_dir() {
   local file=${BASH_SOURCE[0]} target
   while [ -L "$file" ]; do
     target=$(readlink "$file")
     case "$target" in /*) file=$target ;; *) file=$(dirname "$file")/$target ;; esac
   done
-  (cd "$(dirname "$file")/.." && pwd)
+  (cd "$(dirname "$file")" && pwd)
 }
+source_dir() { dirname "$(script_dir)"; }
 
 if [ -z "${GADIA_DIR:-}" ]; then
   GADIA_DIR=$(source_dir)
@@ -33,18 +34,26 @@ Utilisation : gadia <commande>
             --https auto|files|proxy   certificat automatique, fourni, ou proxy existant
             --cert F --key F           certificat complet et sa clé, avec --https files
             --image I                  image à utiliser
+            --backup D                 destination des sauvegardes
             --yes                      ne pose aucune question
   start     Démarre Gadia
   stop      Arrête Gadia, sans perdre de données
   status    Affiche la version et l'état des services
   doctor    Cherche les problèmes et propose une correction
+  backup    Sauvegarde Gadia
+            --to D                     choisit la destination : /dossier,
+                                       s3:https://hôte/seau ou sftp:utilisateur@hôte:/dossier
+            --list                     affiche les sauvegardes
   logs      Affiche les journaux : gadia logs [-f] [web|worker|db|caddy|migrate]
 END
 }
 
 say() { printf '%s\n' "$*"; }
 warn() { printf 'Attention : %s\n' "$*" >&2; }
+# Kept to explain a failure later
+LAST_ERROR=
 die() {
+  LAST_ERROR=$*
   printf 'Erreur : %s\n' "$*" >&2
   exit 1
 }
@@ -53,6 +62,17 @@ misuse() {
   usage >&2
   exit 64
 }
+
+# on_exit <command>: also runs when the command fails or is interrupted
+EXIT_COMMANDS=
+on_exit() {
+  EXIT_COMMANDS="$1; $EXIT_COMMANDS"
+  # shellcheck disable=SC2064 # known now
+  trap "$EXIT_COMMANDS" EXIT
+}
+
+# shellcheck source-path=SCRIPTDIR source=backup.sh
+. "$(script_dir)/backup.sh"
 
 # setting <name>: value written in gadia.env
 setting() {
@@ -128,7 +148,7 @@ lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
 # ask <question> <default>: the answer is left in $answer
 ask() {
   if [ -n "$2" ]; then printf '%s [%s] : ' "$1" "$2"; else printf '%s : ' "$1"; fi
-  IFS= read -r answer || die "aucune réponse reçue. Pour installer sans question, ajoutez --yes."
+  IFS= read -r answer || die "aucune réponse reçue. Pour ne répondre à aucune question, ajoutez --yes."
   answer=${answer:-$2}
 }
 
@@ -165,6 +185,17 @@ ask_https() {
     ask "Fichier de la clé privée (PEM)" "$key"
     key=$answer
   fi
+}
+
+ask_destination() {
+  say "Où envoyer les sauvegardes ? Un autre endroit que ce serveur est conseillé."
+  say "Par exemple /mnt/sauvegardes, s3:https://s3.exemple.fr/seau ou sftp:gadia@serveur:/sauvegardes"
+  while :; do
+    ask "Destination, ou Entrée pour choisir plus tard" ""
+    if [ -z "$answer" ] || is_destination "$answer"; then break; fi
+    say "Cette destination n'est pas valide."
+  done
+  destination=$answer
 }
 
 # The certificate and its key go through the standard input: never in the
@@ -248,16 +279,18 @@ check_dns() {
 }
 
 write_files() {
-  local source
+  local source file
   source=$(source_dir)
   mkdir -p "$GADIA_DIR/bin" "$GADIA_DIR/certs" "$GADIA_DIR/caddy"
   # Absent when the installed command runs again: its files are in place
   if [ -d "$source/compose" ]; then
     cp "$source"/compose/*.yml "$GADIA_DIR/"
     cp "$source"/compose/caddy/*.caddy "$GADIA_DIR/caddy/"
-    cp "$source/cli/gadia" "$GADIA_DIR/bin/gadia.new"
-    chmod 755 "$GADIA_DIR/bin/gadia.new"
-    mv "$GADIA_DIR/bin/gadia.new" "$GADIA_DIR/bin/gadia"
+    for file in backup.sh gadia; do
+      cp "$source/cli/$file" "$GADIA_DIR/bin/$file.new"
+      chmod 755 "$GADIA_DIR/bin/$file.new"
+      mv "$GADIA_DIR/bin/$file.new" "$GADIA_DIR/bin/$file"
+    done
   fi
   if [ -n "$cert" ]; then
     (
@@ -348,18 +381,21 @@ wait_https() {
   say "Gadia fonctionne : https://$name"
 }
 
-# Two installations at once would each create their own secrets
+# Two installations at once would each create their own secrets. The number of
+# the process is only worth until the server restarts.
 lock() {
-  local owner
+  local owner started boot
+  boot=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null || true)
   if ! mkdir "$GADIA_DIR/.lock" 2>/dev/null; then
-    owner=$(cat "$GADIA_DIR/.lock/pid" 2>/dev/null || true)
-    if [ -z "$owner" ] || kill -0 "$owner" 2>/dev/null; then
-      die "une autre installation est en cours. Si ce n'est pas le cas, supprimez $GADIA_DIR/.lock"
+    read -r owner started <"$GADIA_DIR/.lock/pid" 2>/dev/null || true
+    if [ -z "${owner:-}" ] || { [ "${started:-}" = "$boot" ] && kill -0 "$owner" 2>/dev/null; }; then
+      die "une autre opération est en cours. Si ce n'est pas le cas, supprimez $GADIA_DIR/.lock"
     fi
   fi
-  echo $$ >"$GADIA_DIR/.lock/pid"
-  trap 'rm -rf "$GADIA_DIR/.lock"' EXIT
+  echo "$$ $boot" >"$GADIA_DIR/.lock/pid"
+  on_exit unlock
 }
+unlock() { rm -rf "$GADIA_DIR/.lock"; }
 
 link_command() {
   [ "$GADIA_DIR" = /opt/gadia ] || return 0
@@ -368,7 +404,7 @@ link_command() {
 }
 
 install() {
-  local yes='' answer='' restart_caddy=''
+  local yes='' answer='' restart_caddy='' destination=''
   [ ! -e "$ENV_FILE" ] || check_settings
   image=$(setting GADIA_IMAGE)
   domain=$(setting GADIA_DOMAIN)
@@ -382,7 +418,7 @@ install() {
   while [ $# -gt 0 ]; do
     case "$1" in
       --yes) yes=1 && shift && continue ;;
-      --domain | --https | --cert | --key | --image) [ $# -ge 2 ] || misuse "il manque une valeur après $1" ;;
+      --domain | --https | --cert | --key | --image | --backup) [ $# -ge 2 ] || misuse "il manque une valeur après $1" ;;
       *) misuse "option inconnue : $1" ;;
     esac
     case "$1" in
@@ -391,6 +427,10 @@ install() {
       --cert) cert=$2 ;;
       --key) key=$2 ;;
       --image) image=$2 ;;
+      --backup)
+        destination=$2
+        check_destination "$destination"
+        ;;
     esac
     shift 2
   done
@@ -407,6 +447,7 @@ install() {
   if [ -z "$yes" ]; then
     ask_domain
     ask_https
+    if [ -z "$destination" ] && [ ! -f "$BACKUP_FILE" ]; then ask_destination; fi
   fi
   https=${https:-auto}
   [ -n "$domain" ] || die "indiquez le domaine avec --domain."
@@ -433,7 +474,7 @@ install() {
   write_files
   write_settings
   say "Téléchargement des composants manquants…"
-  compose pull --quiet --policy missing || die "un composant n'a pas pu être téléchargé. Vérifiez la connexion à Internet du serveur."
+  { compose pull --quiet --policy missing && { docker image inspect "$RESTIC_IMAGE" >/dev/null 2>&1 || docker pull -q "$RESTIC_IMAGE" >/dev/null; }; } || die "un composant n'a pas pu être téléchargé. Vérifiez la connexion à Internet du serveur."
   say "Démarrage…"
   start
   link_command
@@ -441,6 +482,16 @@ install() {
     say "Votre proxy doit envoyer les requêtes vers http://127.0.0.1:$local_port et indiquer l'adresse du visiteur dans l'en-tête X-Forwarded-For."
   fi
   say "Conservez une copie de $ENV_FILE en lieu sûr : sans ce fichier, les données sont perdues."
+  if [ -n "$destination" ]; then
+    unlock
+    # Another process, so that a failure here leaves Gadia running
+    "$BASH" "$GADIA_DIR/bin/gadia" backup --to "$destination" ${yes:+--yes} || {
+      warn "Gadia fonctionne, mais n'est pas sauvegardé. Une fois le problème réglé, lancez : gadia backup --to $destination"
+      return 1
+    }
+  elif [ ! -f "$BACKUP_FILE" ]; then
+    warn "Gadia n'est pas sauvegardé. Pour choisir où : gadia backup --to <destination>"
+  fi
 }
 
 logs() {
@@ -638,7 +689,7 @@ command=${1:-}
 [ $# -eq 0 ] || shift
 case "$command" in
   install) install "$@" ;;
-  start | stop | logs | status | doctor)
+  start | stop | logs | status | doctor | backup)
     check_docker
     check_installed
     case "$command" in
@@ -647,6 +698,7 @@ case "$command" in
       logs) logs "$@" ;;
       status) status ;;
       doctor) doctor ;;
+      backup) backup "$@" ;;
     esac
     ;;
   help | -h | --help) usage ;;
