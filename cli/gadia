@@ -316,7 +316,11 @@ start() {
     die "Gadia n'a pas démarré. Les derniers messages sont ci-dessus."
   fi
   # Caddy only reads the certificate when it starts
-  if [ -n "${restart_caddy:-}" ]; then compose restart caddy; fi
+  if [ -n "${restart_caddy:-}" ]; then
+    compose restart caddy
+    compose up -d --wait --wait-timeout "$TIMEOUT" --no-deps caddy ||
+      die "Caddy n'a pas redémarré. La cause est dans : gadia logs caddy"
+  fi
   until is_ready; do
     [ $SECONDS -lt $deadline ] || {
       compose logs --tail 20 --no-log-prefix web >&2 || true
@@ -464,8 +468,10 @@ state() {
   found=$(compose ps -a --format '{{.State}} {{.Health}}' "$1" 2>/dev/null | head -1)
   case "$found" in
     "running unhealthy") echo "ne répond pas" ;;
-    "running starting") echo "démarre" ;;
-    running*) echo "en marche" ;;
+    "running healthy") echo "en marche" ;;
+    # Also without any health: Compose says so for an instant when a service
+    # has just crashed
+    running*) echo "démarre" ;;
     restarting*) echo "redémarre sans cesse" ;;
     '') echo "absent" ;;
     *) echo "arrêté" ;;

@@ -88,7 +88,7 @@ services:
   worker: { entrypoint: [sh, -c, "sleep 1; exit 1"] }
 END
 if GADIA_TIMEOUT=15 gadia start; then fail "start should report the failure"; fi
-for _ in 1 2 3 4; do expect 1 status; done
+for _ in $(seq 1 15); do expect 1 status; done
 rm "$GADIA_DIR/compose.override.yml"
 gadia start || fail "start"
 
@@ -98,6 +98,10 @@ expect 1 doctor "Problème *Services.*caddy" "Problème *Certificat"
 service start caddy
 
 echo "11. Everything works again"
+for _ in $(seq 1 30); do
+  if gadia status; then break; fi
+  sleep 1
+done
 expect 0 status
 expect 0 doctor
 
