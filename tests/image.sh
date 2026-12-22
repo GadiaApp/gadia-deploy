@@ -81,6 +81,11 @@ docker run --rm --env-file "$work/keys" --entrypoint node "$image" -e '
 ' || fail "the JWT keys should be a pair"
 cat "$work/keys" >>"$work/env"
 
+docker run --rm --network none --entrypoint tar "$image" -C /usr/local/share/gadia -cf - . | (mkdir "$work/program" && tar -C "$work/program" -xf -)
+for name in cli compose systemd; do
+  diff -r "$(dirname "$0")/../$name" "$work/program/$name" || fail "the image should hold the files of $name"
+done
+
 docker network create "$id" >/dev/null
 docker volume create "$id" >/dev/null
 docker run -d --label "$id" --network "$id" --network-alias db --name "$id-db" \

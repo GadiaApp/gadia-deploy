@@ -50,6 +50,10 @@ COPY --from=api /src/build ./
 COPY --from=api-source LICENSE ./
 COPY --from=frontend /src/dist/gadia/browser ./public
 COPY --from=frontend /src/dist/gadia/3rdpartylicenses.txt ./public/licenses.txt
+# The command and its files belong to this version: "gadia update" takes them here
+COPY --from=deploy-source cli /usr/local/share/gadia/cli
+COPY --from=deploy-source compose /usr/local/share/gadia/compose
+COPY --from=deploy-source systemd /usr/local/share/gadia/systemd
 COPY keys.mjs /usr/local/lib/gadia/
 COPY --chmod=755 entrypoint.sh /usr/local/bin/gadia-entrypoint
 
