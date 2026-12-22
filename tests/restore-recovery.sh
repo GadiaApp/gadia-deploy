@@ -140,7 +140,7 @@ if [ "$part" = used ]; then exit 0; fi
 echo "7. A new server, killed during the exchange"
 destroy
 export RESTIC_PASSWORD=$key
-broken kill "files.previous" restore --from "$work/backups" --yes --replace
+broken kill "mv files files.previous" restore --from "$work/backups" --yes --replace
 refused "restore" start
 gadia restore --from "$work/backups" --yes --replace || fail "the restoration should succeed"
 holds old

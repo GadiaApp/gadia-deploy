@@ -57,6 +57,10 @@ docker run --rm -v "$work:/work" --entrypoint cp "$restic" -a /work/backups /wor
 docker run --rm -v "$work/damaged:/repo" --entrypoint sh "$restic" -c '
   for f in $(find /repo/data -type f -size +8k); do chmod 600 $f; dd if=/dev/zero of=$f bs=1 count=64 conv=notrunc 2>/dev/null; done'
 refused "abîmée" restore --from "$work/damaged" --yes --replace
+mkdir "$work/empty"
+docker run --rm --network none -e RESTIC_PASSWORD="$(sed -n 's/^RESTIC_PASSWORD=//p' "$GADIA_DIR/backup.env")" \
+  -e RESTIC_REPOSITORY=/repo -v "$work/empty:/repo" "$restic" init --no-cache >/dev/null
+refused "pas de sauvegarde" restore --from "$work/empty" --yes --replace
 [ "$before" = "$(started)" ] || fail "Gadia should not have stopped"
 unchanged
 
@@ -74,7 +78,7 @@ gadia start || fail "start"
 unchanged
 
 echo "3. Killed between the database and the files"
-killed "files.previous"
+killed "mv files files.previous"
 gadia start || fail "start should go back to the former data"
 grep -q "interrompue" "$work/out" || fail "start should explain what it does"
 unchanged

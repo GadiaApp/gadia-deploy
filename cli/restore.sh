@@ -217,8 +217,14 @@ find_image() {
 }
 
 read_manifest() {
-  manifest=$(restic_run dump "$1" --tag gadia --no-lock /backup/manifest.json 2>/dev/null) ||
-    die "la sauvegarde est introuvable dans la destination${2:+ : $2}."
+  local errors
+  manifest=$(restic_run dump "$1" --tag gadia --no-lock /backup/manifest.json 2>/dev/null) && [ -n "$manifest" ] || {
+    errors=$(restic_run dump "$1" --tag gadia --no-lock /backup/manifest.json 2>&1 >/dev/null) || true
+    case "$errors" in
+      *"no snapshot"* | *"no matching"*) die "il n'y a pas de sauvegarde de Gadia dans cette destination." ;;
+      *) die "la sauvegarde est abîmée ou illisible : $(printf '%s\n' "$errors" | grep -E 'Fatal|rror' | tail -1 | cut -c1-300)" ;;
+    esac
+  }
 }
 
 choose_snapshot() {
@@ -445,7 +451,7 @@ restore() {
   image=${given:-$(printf '%s' "$manifest" | json_field image)}
   find_image "$image"
   choose_snapshot
-  read_manifest "$snapshot" "$snapshot"
+  read_manifest "$snapshot"
   [ "$(printf '%s' "$manifest" | json_field format)" = 1 ] ||
     die "cette sauvegarde vient d'une version plus récente de Gadia. Utilisez la commande gadia de cette version."
   postgres=$(printf '%s' "$manifest" | json_field postgres)
