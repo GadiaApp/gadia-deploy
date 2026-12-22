@@ -358,7 +358,7 @@ list_backups() {
     const { TZ = "Europe/Paris" } = process.env
     for (const s of JSON.parse(require("node:fs").readFileSync(0, "utf8"))) {
       const date = new Date(s.time).toLocaleString("fr-FR", { timeZone: TZ, dateStyle: "short", timeStyle: "short" })
-        .replace(/\/(\d\d) /, "/20$1 à ")
+        .replace(" ", " à ")
       const version = s.tags.find((tag) => tag.startsWith("version="))?.slice(8) ?? "inconnue"
       const size = Math.max(1, Math.round((s.summary?.total_bytes_processed ?? 0) / 1e6))
       console.log(`${s.short_id}  ${date}  version ${version}  ${size} Mo`)
@@ -390,6 +390,53 @@ backup() {
     return 0
   fi
   lock
-  if [ -n "$given" ]; then set_destination "$destination"; fi
+  check_restored
+  if [ -n "$given" ]; then
+    set_destination "$destination"
+    schedule_backups
+  fi
   run_backup
+}
+
+has_systemd() { [ "$GADIA_DIR" = /opt/gadia ] && [ -d /run/systemd/system ]; }
+
+# Every night, once a destination is set
+schedule_backups() {
+  if has_systemd; then
+    cp "$GADIA_DIR"/systemd/gadia-backup.* /etc/systemd/system/ && systemctl daemon-reload &&
+      systemctl enable --now --quiet gadia-backup.timer ||
+      warn "la sauvegarde de chaque nuit n'a pas pu être activée. Relancez la commande avec sudo."
+  else
+    warn "ce serveur n'a pas systemd. Pour sauvegarder chaque nuit, ajoutez cette ligne avec crontab -e : 30 2 * * * $GADIA_DIR/bin/gadia backup"
+  fi
+}
+
+show_date() { date -d "@$1" '+%d/%m/%Y à %H:%M' 2>/dev/null || date -r "$1" '+%d/%m/%Y à %H:%M'; }
+
+backup_summary() {
+  local success
+  success=$(state_get success)
+  if [ -n "$success" ]; then show_date "$success"; else say aucune; fi
+}
+
+report_backups() {
+  local success error destination
+  success=$(state_get success) error=$(state_get error)
+  destination=$(backup_setting GADIA_BACKUP)
+  if [ -z "$destination" ]; then
+    report Problème Sauvegardes "aucune destination n'est réglée" "Lancez : gadia backup --to <destination>"
+    return 0
+  fi
+  if [ -n "$error" ]; then
+    report Problème Sauvegardes "le dernier essai a échoué : $error" "Une fois la cause réglée, lancez : gadia backup"
+  elif [ $(($(date +%s) - ${success:-0})) -gt $((48 * 3600)) ]; then
+    report Problème Sauvegardes "la dernière a plus de 48 heures ($(backup_summary))" "Lancez : gadia backup. Si cela se reproduit : journalctl -u gadia-backup"
+  elif same_disk "$destination"; then
+    report Attention Sauvegardes "elles sont sur le disque de ce serveur, et seraient perdues avec lui" "Choisissez un autre endroit : gadia backup --to <destination>"
+  else
+    report OK Sauvegardes "la dernière date du $(backup_summary)"
+  fi
+  if has_systemd && ! systemctl is-active --quiet gadia-backup.timer; then
+    report Attention "Sauvegarde de nuit" "elle est arrêtée" "sudo systemctl enable --now gadia-backup.timer"
+  fi
 }

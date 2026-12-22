@@ -44,6 +44,12 @@ Utilisation : gadia <commande>
             --to D                     choisit la destination : /dossier,
                                        s3:https://hôte/seau ou sftp:utilisateur@hôte:/dossier
             --list                     affiche les sauvegardes
+  restore   Remet en place une sauvegarde, même sur un serveur neuf
+            --from D                   où sont les sauvegardes
+            --snapshot S               sauvegarde choisie, sinon la plus récente
+            --image I                  image à utiliser, sinon celle de la sauvegarde
+            --replace                  remplace les données de ce serveur, ou l'ancien serveur
+            --yes                      ne pose aucune question
   logs      Affiche les journaux : gadia logs [-f] [web|worker|db|caddy|migrate]
 END
 }
@@ -73,6 +79,8 @@ on_exit() {
 
 # shellcheck source-path=SCRIPTDIR source=backup.sh
 . "$(script_dir)/backup.sh"
+# shellcheck source-path=SCRIPTDIR source=restore.sh
+. "$(script_dir)/restore.sh"
 
 # setting <name>: value written in gadia.env
 setting() {
@@ -281,12 +289,13 @@ check_dns() {
 write_files() {
   local source file
   source=$(source_dir)
-  mkdir -p "$GADIA_DIR/bin" "$GADIA_DIR/certs" "$GADIA_DIR/caddy"
+  mkdir -p "$GADIA_DIR/bin" "$GADIA_DIR/certs" "$GADIA_DIR/caddy" "$GADIA_DIR/systemd"
   # Absent when the installed command runs again: its files are in place
   if [ -d "$source/compose" ]; then
     cp "$source"/compose/*.yml "$GADIA_DIR/"
     cp "$source"/compose/caddy/*.caddy "$GADIA_DIR/caddy/"
-    for file in backup.sh gadia; do
+    cp "$source"/systemd/* "$GADIA_DIR/systemd/"
+    for file in backup.sh restore.sh gadia; do
       cp "$source/cli/$file" "$GADIA_DIR/bin/$file.new"
       chmod 755 "$GADIA_DIR/bin/$file.new"
       mv "$GADIA_DIR/bin/$file.new" "$GADIA_DIR/bin/$file"
@@ -303,15 +312,21 @@ write_files() {
   fi
 }
 
-# Written in one go: an interruption leaves the former file, or none
+pull_components() {
+  { compose pull --quiet --policy missing && { docker image inspect "$RESTIC_IMAGE" >/dev/null 2>&1 || docker pull -q "$RESTIC_IMAGE" >/dev/null; }; } || die "un composant n'a pas pu être téléchargé. Vérifiez la connexion à Internet du serveur."
+}
+
+# Written in one go: an interruption leaves the former file, or none.
+# write_settings [current file] [new file]
 write_settings() (
+  current=${1:-$ENV_FILE} target=${2:-$ENV_FILE}
   umask 077
-  new=$ENV_FILE.new
+  new=$target.new
   trap 'rm -f "$new"' EXIT
   managed='^(GADIA_IMAGE|GADIA_DOMAIN|GADIA_HTTPS|GADIA_IPV6|GADIA_HTTP_PORT|GADIA_HTTPS_PORT|GADIA_LOCAL_PORT)='
-  if [ -f "$ENV_FILE" ]; then
+  if [ -f "$current" ]; then
     # The end of a last line without a line break is added
-    awk 1 "$ENV_FILE" | grep -Ev "$managed" >"$new"
+    awk 1 "$current" | grep -Ev "$managed" >"$new"
   else
     {
       say "# Réglages de Gadia. Ce fichier contient les secrets : gardez-le privé, et"
@@ -333,7 +348,7 @@ GADIA_HTTP_PORT=$http_port
 GADIA_HTTPS_PORT=$https_port
 GADIA_LOCAL_PORT=$local_port
 END
-  mv "$new" "$ENV_FILE"
+  mv "$new" "$target"
 )
 
 is_ready() {
@@ -406,6 +421,7 @@ link_command() {
 install() {
   local yes='' answer='' restart_caddy='' destination=''
   [ ! -e "$ENV_FILE" ] || check_settings
+  check_restored
   image=$(setting GADIA_IMAGE)
   domain=$(setting GADIA_DOMAIN)
   https=$(setting GADIA_HTTPS)
@@ -474,7 +490,7 @@ install() {
   write_files
   write_settings
   say "Téléchargement des composants manquants…"
-  { compose pull --quiet --policy missing && { docker image inspect "$RESTIC_IMAGE" >/dev/null 2>&1 || docker pull -q "$RESTIC_IMAGE" >/dev/null; }; } || die "un composant n'a pas pu être téléchargé. Vérifiez la connexion à Internet du serveur."
+  pull_components
   say "Démarrage…"
   start
   link_command
@@ -533,6 +549,7 @@ status() {
   local service state code=0
   say "Version : $(docker image inspect "$(setting GADIA_IMAGE)" --format '{{index .Config.Labels "org.opencontainers.image.version"}}' 2>/dev/null || echo inconnue)"
   say "Adresse : https://$(setting GADIA_DOMAIN)"
+  say "Sauvegarde : $(backup_summary)$([ -z "$(state_get error)" ] || say " (le dernier essai a échoué)")"
   say
   for service in $(services); do
     state=$(state "$service")
@@ -649,6 +666,8 @@ doctor() {
     report Attention DNS "$domain ne mène à aucun serveur" "Ajoutez-le chez votre fournisseur de nom de domaine, avec l'adresse de ce serveur."
   fi
 
+  report_backups
+
   if [ "$https" = proxy ]; then
     report OK Certificat "géré par votre proxy, non vérifié"
   elif [ "$(state web)" != "en marche" ]; then
@@ -689,11 +708,22 @@ command=${1:-}
 [ $# -eq 0 ] || shift
 case "$command" in
   install) install "$@" ;;
+  restore)
+    check_docker
+    restore "$@"
+    ;;
   start | stop | logs | status | doctor | backup)
     check_docker
     check_installed
     case "$command" in
-      start) start ;;
+      start)
+        if [ -n "$(restore_state)" ]; then
+          if [ "$(restore_state)" = new ]; then check_restored; fi
+          lock
+          recover
+        fi
+        start
+        ;;
       stop) compose stop && say "Gadia est arrêté. Les données sont conservées." ;;
       logs) logs "$@" ;;
       status) status ;;

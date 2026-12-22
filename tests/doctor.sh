@@ -38,7 +38,11 @@ self_signed 90
 apply_certificate
 version=$(docker image inspect "$image" --format '{{index .Config.Labels "org.opencontainers.image.version"}}')
 expect 0 status "$version" "https://$domain" "web *en marche" "worker *en marche" "db *en marche" "caddy *en marche"
-expect 0 doctor "OK *Base de données" "OK *Stockage" "OK *Certificat" "Attention *DNS"
+expect 1 doctor "Problème *Sauvegardes.*aucune destination" "gadia backup --to"
+expect 0 status "Sauvegarde : aucune"
+gadia backup --to "$work/backups" --yes || fail "the backup should succeed"
+expect 0 status "Sauvegarde : .*$(date +%Y)"
+expect 0 doctor "Attention *Sauvegardes.*disque de ce serveur" "OK *Base de données" "OK *Stockage" "OK *Certificat" "Attention *DNS"
 if grep -q "Problème" "$work/out"; then fail "no problem should be reported"; fi
 
 echo "3. The worker is stopped"
@@ -97,7 +101,20 @@ service stop caddy
 expect 1 doctor "Problème *Services.*caddy" "Problème *Certificat"
 service start caddy
 
-echo "11. Everything works again"
+echo "11. The backups stop"
+state=$GADIA_DIR/backup.state
+cp "$state" "$work/state"
+echo "success=$(($(date +%s) - 49 * 3600))" >"$state"
+expect 1 doctor "Problème *Sauvegardes.*48 heures"
+cp "$work/state" "$state"
+mv "$work/backups" "$work/away"
+if gadia backup; then fail "the backup should fail"; fi
+expect 1 doctor "Problème *Sauvegardes.*introuvable"
+expect 0 status "échoué"
+mv "$work/away" "$work/backups"
+gadia backup || fail "the backup should succeed"
+
+echo "12. Everything works again"
 for _ in $(seq 1 30); do
   if gadia status; then break; fi
   sleep 1
