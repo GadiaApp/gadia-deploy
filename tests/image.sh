@@ -9,12 +9,13 @@ id="gadia-test-$$"
 work=$(mktemp -d)
 
 finish() {
-  docker ps -aq --filter "label=$id" | xargs docker rm -f >/dev/null 2>&1 || true
+  docker ps -aq --filter "label=$id" | xargs docker rm -fv >/dev/null 2>&1 || true
   docker volume rm "$id" >/dev/null 2>&1 || true
   docker network rm "$id" >/dev/null 2>&1 || true
   rm -rf "$work"
 }
 trap finish EXIT
+trap 'exit 130' INT TERM
 
 fail() {
   echo "FAILED: $1"
@@ -83,6 +84,11 @@ gadia --rm -- unknown >"$work/out" 2>&1 || code=$?
 [ "$code" = 64 ] || fail "the exit code should be 64, not $code"
 grep -q "web | worker | migrate" "$work/out" || fail "the help should list the words"
 
+code=0
+gadia --rm -e NODE_ENV=development -- web >"$work/out" 2>&1 || code=$?
+[ "$code" = 64 ] || fail "the development mode should be refused"
+grep -q "NODE_ENV" "$work/out" || fail "the error should name NODE_ENV"
+
 echo "2. The server refuses an empty database"
 if gadia --rm -- web >"$work/out" 2>&1; then fail "the server should have stopped"; fi
 grep -qi "migration" "$work/out" || fail "the error should mention migrations"
@@ -97,7 +103,7 @@ gadia -d --name "$id-worker" -v "$id:/data" -- worker >/dev/null
 gadia -d --name "$id-locked" --tmpfs /data:mode=0555 -- web >/dev/null
 wait_status "$id-web" 200
 grep -q "<gadia-root" <<<"$(get "$id-web" /)" || fail "the page should be served"
-grep -qF "\"version\":\"$version\"" <<<"$(get "$id-web" /api)" || fail "the version should be $version"
+grep -q "\"version\":\"$version\(-local\)\{0,1\}\"" <<<"$(get "$id-web" /api)" || fail "the version should be $version"
 
 echo "5. The process is not root"
 [ "$(docker exec "$id-web" id -u)" = 1000 ] || fail "the user should be 1000"

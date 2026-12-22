@@ -19,6 +19,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
-      - run: shellcheck image/entrypoint.sh scripts/build.sh tests/image.sh
+      - run: shellcheck image/entrypoint.sh scripts/build.sh tests/build.sh tests/image.sh
+      - run: tests/build.sh
       - run: scripts/build.sh
       - run: tests/image.sh

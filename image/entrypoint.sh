@@ -4,6 +4,12 @@
 set -eu
 cd /app
 
+# The checks made at startup only exist in production
+if [ "${NODE_ENV:-}" != production ]; then
+  echo "NODE_ENV must be \"production\", as set by the image" >&2
+  exit 64
+fi
+
 case "${1:-}" in
   web) exec node bin/server.js ;;
   worker) exec node ace.js worker ;;
