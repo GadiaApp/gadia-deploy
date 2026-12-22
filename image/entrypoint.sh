@@ -14,8 +14,9 @@ case "${1:-}" in
   web) exec node bin/server.js ;;
   worker) exec node ace.js worker ;;
   migrate) exec node ace.js migration:run --force ;;
+  keys) exec node /usr/local/lib/gadia/keys.mjs ;;
   *)
-    echo "Usage: docker run <options> gadia web | worker | migrate" >&2
+    echo "Usage: docker run <options> gadia web | worker | migrate | keys" >&2
     exit 64
     ;;
 esac

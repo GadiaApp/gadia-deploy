@@ -13,6 +13,7 @@ Une seule image contient l'API et le front. Le mot donné au lancement choisit s
 | `web` (par défaut) | Sert l'application et l'API sur le port 3333 |
 | `worker` | Exécute les tâches de fond et les tâches planifiées |
 | `migrate` | Met la base à jour, puis s'arrête |
+| `keys` | Écrit les secrets d'une nouvelle instance, puis s'arrête |
 
 Lancer `migrate` avant `web` et `worker`, à chaque installation et à chaque mise à jour : ils refusent de démarrer sur une base qui n'est pas à jour.
 
@@ -29,7 +30,7 @@ Ces réglages sont obligatoires :
 
 `APP_URL`, `APP_KEY`, `MFA_KEY_BASE64`, `JWT_PRIVATE_KEY_BASE64`, `JWT_PUBLIC_KEY_BASE64`, `DB_HOST`, `DB_USER`, `DB_PASSWORD`, `DB_DATABASE`.
 
-Le [`.env.example` de l'API](https://github.com/GadiaApp/gadia-api/blob/main/.env.example) explique chaque réglage et comment créer les clés. **Ne pas le donner tel quel à l'image** : il est fait pour le développement. L'image fixe déjà `NODE_ENV`, `HOST`, `PORT` et `STORAGE_PATH`, à ne pas changer. Elle propose aussi `TZ=Europe/Paris`, `LOG_LEVEL=info`, `DB_PORT=5432`, `LIMITER_STORE=database` et `STORAGE_DISK=local`.
+Le [`.env.example` de l'API](https://github.com/GadiaApp/gadia-api/blob/main/.env.example) explique chaque réglage. Les clés et le mot de passe de la base se créent avec `(umask 077; docker run --rm gadia:dev keys > gadia.env)` ; ce fichier doit rester privé. **Ne pas le donner tel quel à l'image** : il est fait pour le développement. L'image fixe déjà `NODE_ENV`, `HOST`, `PORT` et `STORAGE_PATH`, à ne pas changer. Elle propose aussi `TZ=Europe/Paris`, `LOG_LEVEL=info`, `DB_PORT=5432`, `LIMITER_STORE=database` et `STORAGE_DISK=local`.
 
 ### Exemple
 

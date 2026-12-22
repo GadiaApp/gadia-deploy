@@ -26,16 +26,10 @@ fail() {
   exit 1
 }
 
-openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$work/jwt.pem" 2>/dev/null
 cat >"$work/env" <<END
 APP_URL=http://localhost:3333
-APP_KEY=$(openssl rand -base64 32)
-MFA_KEY_BASE64=$(openssl rand -base64 32)
-JWT_PRIVATE_KEY_BASE64=$(openssl base64 -A -in "$work/jwt.pem")
-JWT_PUBLIC_KEY_BASE64=$(openssl pkey -in "$work/jwt.pem" -pubout | openssl base64 -A)
 DB_HOST=db
 DB_USER=gadia
-DB_PASSWORD=test
 DB_DATABASE=gadia
 END
 
@@ -68,10 +62,29 @@ wait_status() {
   fail "$1 should answer $2"
 }
 
+echo "0. The image creates the secrets"
+keys() { docker run --rm --network none --read-only --cap-drop ALL "$image" keys; }
+keys >"$work/keys" || fail "the keys should be created"
+[ "$(cut -d= -f1 "$work/keys" | tr '\n' ' ')" = \
+  "APP_KEY MFA_KEY_BASE64 JWT_PRIVATE_KEY_BASE64 JWT_PUBLIC_KEY_BASE64 DB_PASSWORD " ] ||
+  fail "the five names should be printed"
+if grep -q "[\$\"' ]" "$work/keys"; then fail "a value would need quotes"; fi
+keys >"$work/other"
+[ "$(sort -u "$work/keys" "$work/other" | wc -l)" -eq 10 ] || fail "the keys should differ each time"
+# The public key must be the one of the private key
+docker run --rm --env-file "$work/keys" --entrypoint node "$image" -e '
+  const { createPrivateKey, createPublicKey } = require("node:crypto")
+  const pem = (name) => Buffer.from(process.env[name], "base64").toString()
+  const spki = { type: "spki", format: "pem" }
+  const derived = createPublicKey(createPrivateKey(pem("JWT_PRIVATE_KEY_BASE64"))).export(spki)
+  process.exit(derived === pem("JWT_PUBLIC_KEY_BASE64") ? 0 : 1)
+' || fail "the JWT keys should be a pair"
+cat "$work/keys" >>"$work/env"
+
 docker network create "$id" >/dev/null
 docker volume create "$id" >/dev/null
 docker run -d --label "$id" --network "$id" --network-alias db --name "$id-db" \
-  -e POSTGRES_USER=gadia -e POSTGRES_PASSWORD=test -e POSTGRES_DB=gadia \
+  -e POSTGRES_USER=gadia -e "POSTGRES_PASSWORD=$(sed -n 's/^DB_PASSWORD=//p' "$work/keys")" -e POSTGRES_DB=gadia \
   postgres:18-trixie >/dev/null
 for _ in $(seq 1 60); do
   docker exec "$id-db" pg_isready -q -h 127.0.0.1 -U gadia && break
@@ -82,7 +95,7 @@ echo "1. An unknown word prints the help"
 code=0
 gadia --rm -- unknown >"$work/out" 2>&1 || code=$?
 [ "$code" = 64 ] || fail "the exit code should be 64, not $code"
-grep -q "web | worker | migrate" "$work/out" || fail "the help should list the words"
+grep -q "web | worker | migrate | keys" "$work/out" || fail "the help should list the words"
 
 code=0
 gadia --rm -e NODE_ENV=development -- web >"$work/out" 2>&1 || code=$?
