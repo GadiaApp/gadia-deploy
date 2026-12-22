@@ -46,6 +46,11 @@ jobs:
             cat "$RUNNER_TEMP/$name.log"
           done
           exit $code
+      - name: Install as on a real server
+        run: |
+          sudo cli/gadia install --yes --image gadia:dev --domain gadia.example.com --https proxy
+          sudo gadia status
+          curl -fsS http://127.0.0.1:3333/api/health/ready
       - name: Back up, lose the server, and restore it
         run: |
           sudo gadia backup --to /srv/backups --yes
