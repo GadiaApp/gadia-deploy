@@ -52,6 +52,8 @@ helper() {
 # restic_run <arguments...>, with more options for Docker in $restic_options
 restic_options=()
 restic_limit=86400
+# Only named with the lock held, to be found again after an interruption
+restic_name=()
 restic_run() {
   local destination repository options=() arguments=(--retry-lock 5m)
   destination=$(backup_setting GADIA_BACKUP)
@@ -67,7 +69,7 @@ restic_run() {
       arguments+=(-o "sftp.args=-i /ssh/id_ed25519 -o UserKnownHostsFile=/ssh/known_hosts -o StrictHostKeyChecking=accept-new -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=30")
       ;;
   esac
-  docker run --rm --name "$PROJECT-restic" --hostname "$(backup_setting GADIA_SERVER)" --log-driver none \
+  docker run --rm ${restic_name[@]+"${restic_name[@]}"} --hostname "$(backup_setting GADIA_SERVER)" --log-driver none \
     --read-only --tmpfs /tmp --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER \
     --security-opt no-new-privileges --env-file "$backup_env" -e "RESTIC_REPOSITORY=$repository" \
     -e RESTIC_CACHE_DIR=/cache -v "${PROJECT}_backup:/backup" -v "${PROJECT}_backup-cache:/cache" \
@@ -175,6 +177,7 @@ write_access() {
       say "GADIA_SERVER=${server:-gadia-$(random a-f0-9 12)}"
       say "RESTIC_PASSWORD=$key"
       if [ -n "$id" ]; then printf 'AWS_ACCESS_KEY_ID=%s\nAWS_SECRET_ACCESS_KEY=%s\n' "$id" "$secret"; fi
+      if [ -n "${claim:-}" ]; then say "GADIA_CLAIM=1"; fi
       if [ -n "$region" ]; then say "AWS_DEFAULT_REGION=$region"; fi
     } >"$file"
   )
@@ -211,8 +214,9 @@ confirm_key() {
 
 # set_destination <destination>
 set_destination() {
-  local destination=$1 key created=''
+  local destination=$1 key created='' claim=1 changed=1
   check_destination "$destination"
+  [ "$destination" != "$(backup_setting GADIA_BACKUP)" ] || changed=''
   key=$(backup_setting RESTIC_PASSWORD)
   if [ -z "$key" ]; then
     created=1
@@ -232,15 +236,24 @@ set_destination() {
     new)
       if [ -n "$created" ] && [ -z "$yes" ]; then confirm_key "$key"; fi
       # In place first: a repository must never exist without its key
+      if [ -f "$BACKUP_FILE" ]; then cp -p "$BACKUP_FILE" "$BACKUP_FILE.previous"; fi
       mv "$BACKUP_FILE.new" "$BACKUP_FILE"
       backup_env=$BACKUP_FILE
-      restic_try init || die "la destination ne peut pas être préparée : $reason"
+      restic_try init || {
+        if [ -f "$BACKUP_FILE.previous" ]; then mv "$BACKUP_FILE.previous" "$BACKUP_FILE"; fi
+        die "la destination ne peut pas être préparée : $reason"
+      }
+      rm -f "$BACKUP_FILE.previous"
       ;;
     locked) die "$destination contient déjà les sauvegardes d'une autre installation. Choisissez un autre dossier, ou utilisez gadia restore pour les retrouver." ;;
     *) unreachable ;;
   esac
   if [ -f "$BACKUP_FILE.new" ]; then mv "$BACKUP_FILE.new" "$BACKUP_FILE"; fi
   backup_env=$BACKUP_FILE
+  if [ -n "$changed" ]; then
+    state_set damaged ''
+    state_set check ''
+  fi
   if same_disk "$destination"; then
     warn "$destination est sur le disque de ce serveur : si ce disque tombe en panne, les sauvegardes sont perdues aussi."
   fi
@@ -302,44 +315,85 @@ check_repository() {
   esac
 }
 
+# The server that made the latest backup
+last_server() {
+  restic_run snapshots --json --tag gadia --no-lock 2>/dev/null | read_json '
+    const last = JSON.parse(require("node:fs").readFileSync(0, "utf8")).at(-1)
+    console.log(last?.tags.find((tag) => tag.startsWith("server="))?.slice(7) ?? "")'
+}
+
+# Two servers would remove the backups of each other
+check_owner() {
+  local last
+  last=$(last_server) || die "les sauvegardes n'ont pas pu être lues dans la destination."
+  if [ -z "$last" ] || [ "$last" = "$server" ] || [ -n "$(backup_setting GADIA_CLAIM)" ]; then return 0; fi
+  die "un autre serveur sauvegarde maintenant dans $(backup_setting GADIA_BACKUP). Si celui-ci doit prendre sa place, lancez : gadia backup --to $(backup_setting GADIA_BACKUP)"
+}
+
+# verify <check options...>: damage stays known until everything is read again
+verify() {
+  local cause
+  if restic_try check "$@"; then
+    state_set check "$(date +%s)"
+    state_set damaged ''
+    return 0
+  fi
+  cause=$reason
+  find_repository
+  if [ $repository != ready ]; then
+    warn "la destination n'a pas pu être contrôlée : $cause"
+    return 0
+  fi
+  state_set damaged "$(date +%s)"
+  die_damaged
+}
+die_damaged() {
+  die "le contenu de la destination est abîmé. Choisissez une nouvelle destination avec gadia backup --to, ou contrôlez-la de nouveau avec gadia backup --check."
+}
+
 # The snapshot is only named "gadia" once it is complete
 run_backup() {
-  local code=0 now paths=(/backup/database.dump /backup/config /backup/manifest.json) version
+  local code=0 now paths=(/backup/database.dump /backup/config /backup/manifest.json) version server incomplete
   # Also on an interruption
   LAST_ERROR="la sauvegarde a été interrompue"
   on_exit 'finish_backup'
   clean_tools
   check_repository
+  server=$(backup_setting GADIA_SERVER) incomplete=incomplete-$server
+  check_owner
   version=$(docker image inspect "$(setting GADIA_IMAGE)" --format '{{index .Config.Labels "org.opencontainers.image.version"}}' 2>/dev/null) || version=inconnue
   say "Sauvegarde de Gadia…"
   prepare_backup
   unlock_repository
-  restic_try forget --tag incomplete --unsafe-allow-remove-all || true
+  restic_try forget --tag "$incomplete" --unsafe-allow-remove-all || true
   if [ "$(setting STORAGE_DISK)" != s3 ]; then
     paths+=(/backup/data/files)
     restic_options=(-v "${PROJECT}_files:/backup/data:ro")
   fi
-  restic_try backup --host gadia --tag incomplete "${paths[@]}" || code=$?
+  restic_try backup --host gadia --tag "$incomplete" "${paths[@]}" || code=$?
   restic_options=()
   if [ $code != 0 ]; then
     local cause=$reason
-    restic_try forget --tag incomplete --unsafe-allow-remove-all || true
+    restic_try forget --tag "$incomplete" --unsafe-allow-remove-all || true
     die "la sauvegarde a échoué : ${cause:-cause inconnue}"
   fi
-  restic_try tag --tag incomplete --set "gadia,version=$version" || die "la sauvegarde n'a pas pu être terminée : $reason"
+  restic_try tag --tag "$incomplete" --set "gadia,server=$server,version=$version" || die "la sauvegarde n'a pas pu être terminée : $reason"
   now=$(date +%s)
   state_set success "$now"
+  if [ -n "$(backup_setting GADIA_CLAIM)" ]; then
+    (umask 077 && grep -v '^GADIA_CLAIM=' "$BACKUP_FILE" >"$BACKUP_FILE.new") && mv "$BACKUP_FILE.new" "$BACKUP_FILE"
+  fi
   say "Sauvegarde terminée."
 
-  restic_try forget --group-by '' --tag gadia --keep-within 1d --keep-daily 7 --keep-weekly 4 --keep-monthly 12 --prune ||
+  restic_try forget --group-by '' --tag gadia --keep-within 1d --keep-daily 7 --keep-weekly 4 --keep-monthly 12 --prune && reason='' ||
     warn "les anciennes sauvegardes n'ont pas pu être supprimées : $reason"
+  state_set cleanup "$reason"
   local checked
   checked=$(state_get check)
   if [ $((now - ${checked:-0})) -ge $((7 * 86400)) ]; then
-    restic_try check --read-data-subset=5% ||
-      die "la sauvegarde est faite, mais le contenu de la destination est abîmé : $reason. Choisissez une nouvelle destination avec gadia backup --to."
-    state_set check "$now"
+    if [ -n "$(state_get damaged)" ]; then verify --read-data; else verify --read-data-subset=5%; fi
   fi
+  [ -z "$(state_get damaged)" ] || die_damaged
   LAST_ERROR=
 }
 
@@ -366,7 +420,7 @@ list_backups() {
 }
 
 backup() {
-  local destination='' list='' yes='' image given=''
+  local destination='' list='' check='' yes='' image given=''
   while [ $# -gt 0 ]; do
     case "$1" in
       --to)
@@ -375,6 +429,7 @@ backup() {
         shift
         ;;
       --list) list=1 ;;
+      --check) check=1 ;;
       --yes) yes=1 ;;
       *) misuse "option inconnue : $1" ;;
     esac
@@ -390,7 +445,21 @@ backup() {
     return 0
   fi
   lock
-  check_restored
+  if [ -n "$(restore_step)" ]; then
+    state_set error "une restauration n'est pas terminée"
+    check_restored
+  fi
+  if [ -n "$check" ]; then
+    clean_tools
+    check_repository
+    say "Lecture de toutes les sauvegardes…"
+    unlock_repository
+    if [ -n "$(state_get damaged)" ]; then check=damaged; fi
+    verify --read-data
+    [ -n "$(state_get damaged)" ] || say "Les sauvegardes sont en bon état."
+    if [ "$check" = damaged ]; then state_set error ''; fi
+    return 0
+  fi
   if [ -n "$given" ]; then
     set_destination "$destination"
     schedule_backups
@@ -419,24 +488,37 @@ backup_summary() {
   if [ -n "$success" ]; then show_date "$success"; else say aucune; fi
 }
 
-report_backups() {
-  local success error destination
-  success=$(state_get success) error=$(state_get error)
-  destination=$(backup_setting GADIA_BACKUP)
-  if [ -z "$destination" ]; then
-    report Problème Sauvegardes "aucune destination n'est réglée" "Lancez : gadia backup --to <destination>"
-    return 0
-  fi
-  if [ -n "$error" ]; then
-    report Problème Sauvegardes "le dernier essai a échoué : $error" "Une fois la cause réglée, lancez : gadia backup"
+# Leaves in $alert what is wrong with the backups, and in $advice what to do
+find_alert() {
+  local success error
+  success=$(state_get success) error=$(state_get error) alert='' advice=''
+  if [ ! -f "$BACKUP_FILE" ]; then
+    alert="aucune destination n'est réglée"
+    advice="Lancez : gadia backup --to <destination>"
+  elif [ -n "$error" ]; then
+    alert="le dernier essai a échoué : $error"
+    advice="Une fois la cause réglée, lancez : gadia backup"
   elif [ $(($(date +%s) - ${success:-0})) -gt $((48 * 3600)) ]; then
-    report Problème Sauvegardes "la dernière a plus de 48 heures ($(backup_summary))" "Lancez : gadia backup. Si cela se reproduit : journalctl -u gadia-backup"
-  elif same_disk "$destination"; then
+    alert="la dernière a plus de 48 heures ($(backup_summary))"
+    advice="Lancez : gadia backup. Si cela se reproduit : journalctl -u gadia-backup"
+  fi
+}
+
+report_backups() {
+  local alert advice cleanup
+  find_alert
+  cleanup=$(state_get cleanup)
+  if [ -n "$alert" ]; then
+    report Problème Sauvegardes "$alert" "$advice"
+  elif same_disk "$(backup_setting GADIA_BACKUP)"; then
     report Attention Sauvegardes "elles sont sur le disque de ce serveur, et seraient perdues avec lui" "Choisissez un autre endroit : gadia backup --to <destination>"
   else
     report OK Sauvegardes "la dernière date du $(backup_summary)"
   fi
-  if has_systemd && ! systemctl is-active --quiet gadia-backup.timer; then
+  if [ -n "$cleanup" ]; then
+    report Attention "Anciennes sauvegardes" "elles n'ont pas pu être supprimées : $cleanup" "Vérifiez que Gadia a le droit de supprimer dans la destination."
+  fi
+  if [ -f "$BACKUP_FILE" ] && has_systemd && ! systemctl is-active --quiet gadia-backup.timer; then
     report Attention "Sauvegarde de nuit" "elle est arrêtée" "sudo systemctl enable --now gadia-backup.timer"
   fi
 }

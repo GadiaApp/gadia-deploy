@@ -108,12 +108,13 @@ pid=$!
 for _ in $(seq 1 100); do [ ! -e "$work/sending" ] || break; sleep 0.2; done
 [ -e "$work/sending" ] || fail "the backup should have started"
 refused "autre opération" backup
+gadia backup --list || fail "the backups can be listed during a backup"
 { kill -9 $pid && wait $pid; } 2>/dev/null || true
 # As left by a machine that was switched off while it was sending
 server=$(value GADIA_SERVER)
 docker run -d --name "$GADIA_PROJECT-restic" --hostname "$server" --network none -e RESTIC_PASSWORD="$password" \
   -e RESTIC_REPOSITORY=/repo -v "$work/one:/repo" --entrypoint sh "$restic" \
-  -c 'sleep 60 | restic backup --no-cache --tag incomplete --stdin' >/dev/null
+  -c 'sleep 60 | restic backup --no-cache --stdin' >/dev/null
 for _ in $(seq 1 30); do [ -z "$(locks)" ] || break; sleep 0.2; done
 [ -n "$(locks)" ] || fail "there should be a lock"
 gadia backup || fail "the next backup should succeed"
@@ -135,12 +136,37 @@ kept=$(snapshots "$work/one")
 
 echo "9. A damaged destination is reported"
 docker run --rm -v "$work/one:/repo" --entrypoint sh "$restic" -c '
-  for f in $(find /repo/data -type f); do chmod 600 $f; dd if=/dev/zero of=$f bs=1 count=64 conv=notrunc 2>/dev/null; done'
+  mkdir /tmp/good; cp -a /repo/data /tmp/good
+  for f in $(find /repo/data -type f); do chmod 600 $f; dd if=/dev/zero of=$f bs=1 count=64 conv=notrunc 2>/dev/null; done
+  mkdir /repo/good; cp -a /tmp/good/data /repo/good'
 sed -i.bak 's/^check=.*/check=1/' "$state"
 refused "abîmé" backup
 grep -q '^error=.*abîmé' "$state" || fail "the damage should be recorded"
+# One damaged file is easily missed by a partial check
+docker run --rm -v "$work/one:/repo" --entrypoint sh "$restic" -c '
+  bad=$(cd /repo/good/data && find . -type f | head -1)
+  cp -a /repo/data/$bad /tmp/bad; cp -a /repo/good/data /repo/; cp -a /tmp/bad /repo/data/$bad; rm -r /repo/good'
+for _ in 1 2 3; do
+  sed -i.bak 's/^check=.*/check=1/' "$state"
+  refused "abîmé" backup
+  refused "abîmé" backup
+done
+refused "abîmé" backup --check
+gadia backup --to "$work/fresh" --yes || fail "a new destination should work"
+gadia backup --check || fail "the new destination should be sound"
+grep -q '^error=' "$state" && fail "the damage should be forgotten"
 
-echo "10. No secret is shown or given as an argument"
+echo "10. Another server took over the destination"
+sed -i.bak 's/^GADIA_SERVER=.*/GADIA_SERVER=gadia-other/' "$backup_env"
+before=$(snapshots "$work/fresh")
+refused "autre serveur" backup
+[ "$(snapshots "$work/fresh")" = "$before" ] || fail "nothing should be added or removed"
+grep -q '^error=.*autre serveur' "$state" || fail "the refusal should be recorded"
+gadia backup --to "$work/fresh" --yes || fail "the command should take it over"
+mv "$backup_env.bak" "$backup_env"
+refused "autre serveur" backup
+
+echo "11. No secret is shown or given as an argument"
 printf '%s\n' "$password" >"$work/secrets"
 if grep -qFf "$work/secrets" "$work/arguments"; then fail "a secret was given as an argument"; fi
 if grep -qFf "$work/secrets" "$work/all"; then fail "a secret was shown"; fi

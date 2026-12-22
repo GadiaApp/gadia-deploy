@@ -9,7 +9,9 @@ export GADIA_HTTP_PORT=28080 GADIA_HTTPS_PORT=28443 GADIA_LOCAL_PORT=23333
 env=$GADIA_DIR/gadia.env
 restic=$(sed -n 's/^RESTIC_IMAGE=//p' "$root/cli/backup.sh")
 
+on_finish=:
 finish() {
+  $on_finish >/dev/null 2>&1 || true
   docker ps -aq --filter "label=com.docker.compose.project=$GADIA_PROJECT" | xargs docker rm -fv >/dev/null 2>&1 || true
   for name in busy s3 sftp restic; do docker rm -fv "$GADIA_PROJECT-$name" >/dev/null 2>&1 || true; done
   for kind in volume network; do

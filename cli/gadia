@@ -44,10 +44,12 @@ Utilisation : gadia <commande>
             --to D                     choisit la destination : /dossier,
                                        s3:https://hôte/seau ou sftp:utilisateur@hôte:/dossier
             --list                     affiche les sauvegardes
+            --check                    relit toutes les sauvegardes
   restore   Remet en place une sauvegarde, même sur un serveur neuf
             --from D                   où sont les sauvegardes
             --snapshot S               sauvegarde choisie, sinon la plus récente
             --image I                  image à utiliser, sinon celle de la sauvegarde
+            --cancel                   annule une restauration interrompue
             --replace                  remplace les données de ce serveur, ou l'ancien serveur
             --yes                      ne pose aucune question
   logs      Affiche les journaux : gadia logs [-f] [web|worker|db|caddy|migrate]
@@ -403,12 +405,15 @@ lock() {
   boot=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null || true)
   if ! mkdir "$GADIA_DIR/.lock" 2>/dev/null; then
     read -r owner started <"$GADIA_DIR/.lock/pid" 2>/dev/null || true
+    # Written just after the folder is created: later, it was cut short
+    if [ -z "${owner:-}" ] && [ -n "$(find "$GADIA_DIR/.lock" -maxdepth 0 -mmin +1 2>/dev/null)" ]; then owner=0 started=stale; fi
     if [ -z "${owner:-}" ] || { [ "${started:-}" = "$boot" ] && kill -0 "$owner" 2>/dev/null; }; then
       die "une autre opération est en cours. Si ce n'est pas le cas, supprimez $GADIA_DIR/.lock"
     fi
   fi
   echo "$$ $boot" >"$GADIA_DIR/.lock/pid"
   on_exit unlock
+  restic_name=(--name "$PROJECT-restic")
 }
 unlock() { rm -rf "$GADIA_DIR/.lock"; }
 
@@ -546,10 +551,12 @@ state() {
 }
 
 status() {
-  local service state code=0
+  local service state code=0 alert advice
   say "Version : $(docker image inspect "$(setting GADIA_IMAGE)" --format '{{index .Config.Labels "org.opencontainers.image.version"}}' 2>/dev/null || echo inconnue)"
   say "Adresse : https://$(setting GADIA_DOMAIN)"
-  say "Sauvegarde : $(backup_summary)$([ -z "$(state_get error)" ] || say " (le dernier essai a échoué)")"
+  say "Sauvegarde : $(backup_summary)"
+  find_alert
+  if [ -n "$alert" ]; then say "Attention : Gadia n'est pas bien sauvegardé, $alert. $advice"; fi
   say
   for service in $(services); do
     state=$(state "$service")
@@ -717,11 +724,16 @@ case "$command" in
     check_installed
     case "$command" in
       start)
-        if [ -n "$(restore_state)" ]; then
-          if [ "$(restore_state)" = new ]; then check_restored; fi
-          lock
-          recover
-        fi
+        case "$(restore_step)" in
+          '') ;;
+          new | lost) check_restored ;;
+          *)
+            lock
+            recover
+            # It may have been one of a new server
+            case "$(restore_step)" in new | lost) check_restored ;; esac
+            ;;
+        esac
         start
         ;;
       stop) compose stop && say "Gadia est arrêté. Les données sont conservées." ;;

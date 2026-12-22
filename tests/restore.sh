@@ -31,6 +31,7 @@ gadia start || fail "start"
 gadia backup --to "$work/backups" --yes || fail "the backup should succeed"
 content >"$work/content"
 secrets >"$work/secrets"
+former=$(sed -n 's/^GADIA_SERVER=//p' "$GADIA_DIR/backup.env")
 key=$(sed -n 's/^RESTIC_PASSWORD=//p' "$GADIA_DIR/backup.env")
 destroy
 
@@ -55,6 +56,8 @@ echo "2. The server replaces the former one"
 destroy
 RESTIC_PASSWORD=$key gadia restore --from "$work/backups" --yes --replace || fail "the restoration should succeed"
 gadia backup || fail "the backups should go on"
+sed -i.bak "s/^GADIA_SERVER=.*/GADIA_SERVER=$former/" "$GADIA_DIR/backup.env"
+refused "autre serveur" backup
 
 echo "3. Another installation, with its own domain and password, gets the data"
 destroy

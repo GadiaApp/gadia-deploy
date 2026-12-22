@@ -2,22 +2,55 @@
 # Restoration, used by the "gadia" command. Everything is loaded next to the
 # data in place, which is only exchanged at the end.
 #
-# $RESTORE_STATE tells what an interruption left:
+# The step in $RESTORE_STATE tells what an interruption left:
 #   new        a server without data, whose restoration is not finished
+#   lost       a server whose settings are lost, but not its database
 #   swapping   the exchange is not finished: go back to the former data
 #   starting   the exchange is finished: only the start is missing
 #   committed  only the former data is left to remove
+# With $origin (new, lost or nothing): the step to go back to, and $adopt: the
+# server replaces the former one.
 RESTORE_STATE=$GADIA_DIR/restore.state
+RESTORE_ENV=$GADIA_DIR/restore.env
+origin='' adopt=''
 
-restore_state() { cat "$RESTORE_STATE" 2>/dev/null || true; }
-set_restore_state() {
-  echo "$1" >"$RESTORE_STATE.new"
-  mv "$RESTORE_STATE.new" "$RESTORE_STATE"
+restore_step() {
+  local step=''
+  if [ -e "$RESTORE_STATE" ]; then
+    step=$(sed -n 's/^step=//p' "$RESTORE_STATE")
+    case "$step" in new | lost | swapping | starting | committed) say "$step" ;; *) say unknown ;; esac
+  elif [ -e "$ENV_FILE.previous" ]; then
+    # Only there between the exchange and its end
+    say unknown
+  fi
+}
+
+flush() { sync "$1" 2>/dev/null || sync; }
+
+# On the disk before anything depends on it. Fails when the disk is full.
+set_step() {
+  printf 'step=%s\norigin=%s\nadopt=%s\n' "$1" "$origin" "$adopt" 2>/dev/null >"$RESTORE_STATE.new" || return 1
+  flush "$RESTORE_STATE.new"
+  mv "$RESTORE_STATE.new" "$RESTORE_STATE" || return 1
+  flush "$GADIA_DIR"
+}
+
+read_restore() {
+  origin='' adopt=''
+  [ -f "$RESTORE_STATE" ] || return 0
+  origin=$(sed -n 's/^origin=//p' "$RESTORE_STATE")
+  adopt=$(sed -n 's/^adopt=//p' "$RESTORE_STATE")
 }
 
 # The databases cannot be exchanged from the one that is exchanged
 admin() { database psql -qU gadia -d postgres -v ON_ERROR_STOP=1 "$@"; }
-has_database() { [ "$(admin -Atc "select 1 from pg_database where datname = '$1'")" = 1 ]; }
+# An error is never taken for an absence
+has_database() {
+  local found
+  found=$(admin -Atc "select count(*) from pg_database where datname = '$1'") ||
+    die "la base de données ne répond pas. Lancez : gadia start"
+  [ "$found" = 1 ]
+}
 disconnect() {
   admin -c "select pg_terminate_backend(pid) from pg_stat_activity where datname like 'gadia%' and pid <> pg_backend_pid()" >/dev/null
 }
@@ -31,38 +64,51 @@ set_password() {
 
 in_volume() { helper -v "${PROJECT}_files:/data" "cd /data; $1"; }
 
+# Every step is checked here: "set -e" does nothing in a tested function
 swap() {
   compose stop web worker || return 1
-  if [ -f "$ENV_FILE" ]; then cp -p "$ENV_FILE" "$ENV_FILE.previous"; fi
-  set_restore_state swapping
+  set_step swapping || {
+    warn "l'avancement de la restauration n'a pas pu être écrit. Le disque est peut-être plein."
+    return 1
+  }
+  cp -p "$ENV_FILE" "$ENV_FILE.previous.new" || return 1
+  flush "$ENV_FILE.previous.new"
+  mv "$ENV_FILE.previous.new" "$ENV_FILE.previous" || return 1
   disconnect || return 1
   admin -1 -c 'alter database gadia rename to gadia_previous' -c 'alter database gadia_restored rename to gadia' || return 1
   if [ "$storage" != s3 ]; then
-    in_volume 'mv files files.previous; mv files.restored files' || return 1
+    in_volume 'mv files files.previous; mv files.restored files; sync' || return 1
   fi
-  mv "$ENV_FILE.restored" "$ENV_FILE"
+  mv "$ENV_FILE.restored" "$ENV_FILE" || return 1
+  flush "$GADIA_DIR"
   set_password || return 1
-  set_restore_state starting
+  set_step starting
 }
 
 # Works from any point of the exchange, and as many times as needed
 roll_back() {
-  set_restore_state swapping
+  local again="Rien n'est perdu. Une fois la cause réglée, lancez : gadia restore --cancel"
+  [ "$(restore_step)" = swapping ] || set_step swapping ||
+    die "l'avancement n'a pas pu être écrit dans $GADIA_DIR. Le disque est peut-être plein. $again"
   compose stop web worker migrate || true
-  compose up -d --wait --wait-timeout "$TIMEOUT" db || die "la base de données ne démarre pas. La cause est dans : gadia logs db"
+  compose up -d --wait --wait-timeout "$TIMEOUT" db || die "la base de données ne démarre pas. $again"
   if has_database gadia_previous; then
-    disconnect
+    disconnect || die "la base de données ne répond pas. $again"
     if has_database gadia; then
       admin -1 -c 'alter database gadia rename to gadia_restored' -c 'alter database gadia_previous rename to gadia'
     else
       admin -c 'alter database gadia_previous rename to gadia'
-    fi
-  fi || die "la base précédente n'a pas pu être remise en place. Lancez : gadia start"
-  in_volume 'if [ -d files.previous ]; then rm -rf files.restored; [ ! -d files ] || mv files files.restored; mv files.previous files; fi' ||
-    die "les fichiers précédents n'ont pas pu être remis en place. Lancez : gadia start"
-  if [ -f "$ENV_FILE.previous" ]; then mv "$ENV_FILE.previous" "$ENV_FILE"; fi
-  set_password || die "le mot de passe de la base n'a pas pu être remis en place. Lancez : gadia start"
-  if [ -n "${fresh:-}" ]; then set_restore_state new; else rm -f "$RESTORE_STATE"; fi
+    fi || die "la base précédente n'a pas pu être remise en place. $again"
+  fi
+  in_volume 'if [ -d files.previous ]; then rm -rf files.restored; [ ! -d files ] || mv files files.restored; mv files.previous files; sync; fi' ||
+    die "les fichiers précédents n'ont pas pu être remis en place. $again"
+  if [ -f "$ENV_FILE.previous" ]; then
+    mv "$ENV_FILE.previous" "$ENV_FILE" || die "les réglages précédents n'ont pas pu être remis en place. $again"
+  fi
+  if [ "$origin" != lost ]; then
+    set_password || die "le mot de passe de la base n'a pas pu être remis en place. $again"
+  fi
+  if [ -n "$origin" ]; then set_step "$origin" || die "l'avancement n'a pas pu être écrit. $again"; else rm -f "$RESTORE_STATE"; fi
   forget_restored
 }
 
@@ -74,38 +120,91 @@ forget_restored() {
 
 # Gadia works with the restored data: the former one is not needed any more
 commit() {
-  set_restore_state committed
+  set_step committed || die "l'avancement n'a pas pu être écrit dans $GADIA_DIR. Libérez de la place, puis lancez : gadia start"
   admin -c 'drop database if exists gadia_previous with (force)' >/dev/null &&
     in_volume 'rm -rf files.previous files.restored' ||
     die "les données précédentes n'ont pas pu être supprimées. Lancez : gadia start"
-  rm -f "$ENV_FILE.previous" "$RESTORE_STATE"
+  if [ -n "$adopt" ] && [ -f "$RESTORE_ENV" ]; then
+    # The latest backup is the one of the former server
+    grep -q '^GADIA_CLAIM=' "$RESTORE_ENV" || echo GADIA_CLAIM=1 >>"$RESTORE_ENV"
+    mv "$RESTORE_ENV" "$BACKUP_FILE"
+    backup_env=$BACKUP_FILE
+    schedule_backups
+    say "Les sauvegardes continuent dans $(backup_setting GADIA_BACKUP). Ne remettez pas l'ancien serveur en marche."
+  fi
+  rm -rf "$GADIA_DIR/restore"
+  rm -f "$RESTORE_ENV" "$ENV_FILE.previous"
+  rm -f "$RESTORE_STATE"
+  link_command
+  [ -f "$BACKUP_FILE" ] || warn "ce serveur n'est pas sauvegardé. Pour choisir où : gadia backup --to <destination>"
 }
 
 # recover: ends what an interruption left, with the lock held
 recover() {
-  local fresh=''
+  local step
   clean_tools
-  case "$(restore_state)" in
+  step=$(restore_step)
+  read_restore
+  case "$step" in
     swapping)
       say "Une restauration a été interrompue : retour aux données précédentes."
       roll_back
       ;;
     starting)
       say "Une restauration a été interrompue juste avant la fin : Gadia la termine."
-      start
+      (start) || die "Gadia ne démarre pas avec les données restaurées. Pour essayer une autre version : gadia restore --image <image>. Pour revenir aux données précédentes : gadia restore --cancel"
       commit
       ;;
     committed)
       compose up -d --wait --wait-timeout "$TIMEOUT" db || true
       commit
       ;;
+    unknown)
+      die "une restauration a été interrompue et son avancement est perdu. Pour revenir aux données précédentes : gadia restore --cancel. Pour garder les données actuelles, supprimez $RESTORE_STATE et $ENV_FILE.previous"
+      ;;
+  esac
+}
+
+# "gadia restore --cancel"
+cancel_restore() {
+  local step
+  step=$(restore_step)
+  read_restore
+  case "$step" in
+    '') die "il n'y a pas de restauration à annuler." ;;
+    committed) die "la restauration est terminée. Lancez : gadia start" ;;
+    starting | swapping | unknown)
+      if [ -z "$yes" ] && [ "$step" != swapping ]; then
+        warn "ce qui a été enregistré dans Gadia depuis cette restauration sera perdu."
+        ask "Revenir aux données précédentes ? (oui/non)" non
+        case "$(lower "$answer")" in oui | o) ;; *) die "rien n'a changé. Pour annuler la restauration, répondez oui." ;; esac
+      fi
+      clean_tools
+      roll_back
+      ;;
+  esac
+  rm -rf "$GADIA_DIR/restore"
+  rm -f "$RESTORE_ENV"
+  case "$origin$step" in
+    new*)
+      rm -f "$RESTORE_STATE"
+      say "Restauration annulée. Ce serveur n'a pas de données : lancez gadia install, ou de nouveau gadia restore."
+      ;;
+    lost*)
+      rm -f "$ENV_FILE" "$RESTORE_STATE"
+      say "Restauration annulée. Remettez $ENV_FILE en place, ou lancez de nouveau gadia restore."
+      ;;
+    *)
+      say "Les données précédentes sont de nouveau en place."
+      start
+      ;;
   esac
 }
 
 check_restored() {
-  case "$(restore_state)" in
+  case "$(restore_step)" in
     '') ;;
-    new) die "la restauration de ce serveur n'est pas terminée. Relancez : gadia restore" ;;
+    new | lost) die "la restauration de ce serveur n'est pas terminée. Relancez gadia restore, ou annulez-la : gadia restore --cancel" ;;
     *) die "une restauration a été interrompue. Lancez d'abord : gadia start" ;;
   esac
 }
@@ -146,26 +245,36 @@ choose_snapshot() {
   snapshot_date=$(printf '%s\n' "$list" | sed 's/^[^ ]*  \(.*\)  version .*/\1/')
 }
 
+ask_key() {
+  asked=1
+  [ -z "$yes" ] || die "donnez la clé de récupération dans la variable RESTIC_PASSWORD."
+  ask_secret "Clé de récupération (elle ne s'affiche pas)"
+  key=$answer
+}
+
 # open_backups <destination or nothing>
 open_backups() {
-  local key=${RESTIC_PASSWORD:-}
+  local key=${RESTIC_PASSWORD:-} asked=''
   if [ -z "$1" ]; then
     [ -f "$BACKUP_FILE" ] || die "indiquez où sont les sauvegardes avec --from."
   elif [ -n "$key" ] || [ "$1" != "$(backup_setting GADIA_BACKUP)" ]; then
     check_destination "$1"
     case "$1" in /*) [ -d "$1" ] || die "le dossier $1 est introuvable." ;; esac
-    [ -n "$key" ] || key=$(backup_setting RESTIC_PASSWORD)
-    if [ -z "$key" ]; then
-      [ -z "$yes" ] || die "donnez la clé de récupération dans la variable RESTIC_PASSWORD."
-      ask_secret "Clé de récupération (elle ne s'affiche pas)"
-      key=$answer
-    fi
-    on_exit "rm -f '$GADIA_DIR/restore.env'"
-    write_access "$GADIA_DIR/restore.env" "$1" "$(format_key "$key")"
-    backup_env=$GADIA_DIR/restore.env
+    if [ -n "$key" ]; then asked=1; else key=$(backup_setting RESTIC_PASSWORD); fi
+    if [ -z "$key" ]; then ask_key; fi
+    on_exit "rm -f '$RESTORE_ENV'"
+    write_access "$RESTORE_ENV" "$1" "$(format_key "$key")"
+    backup_env=$RESTORE_ENV
     prepare_ssh "$1"
   fi
   find_repository
+  # The key of this server is not the one of these backups
+  if [ $repository = locked ] && [ -n "$1" ] && [ -z "$asked" ]; then
+    ask_key
+    write_access "$RESTORE_ENV" "$1" "$(format_key "$key")"
+    backup_env=$RESTORE_ENV
+    find_repository
+  fi
   case $repository in
     ready) ;;
     new) die "il n'y a pas de sauvegarde de Gadia dans $(backup_setting GADIA_BACKUP)." ;;
@@ -176,14 +285,17 @@ open_backups() {
 }
 
 confirm_restore() {
-  if [ -n "$existing" ]; then
-    warn "les données actuelles de $domain seront remplacées par celles du $snapshot_date."
+  local word=$domain
+  if [ "$origin" != new ]; then
+    # The settings may be lost
+    [ -n "$word" ] || word=remplacer
+    warn "les données actuelles de ce serveur${domain:+ ($domain)} seront remplacées par celles du $snapshot_date."
     if [ -n "$yes" ]; then
       [ -n "$replace" ] || die "pour remplacer les données de ce serveur sans question, ajoutez --replace."
     else
       say "Pour les garder, arrêtez-vous ici et lancez d'abord : gadia backup"
-      ask "Pour confirmer, tapez $domain" ""
-      [ "$(lower "$answer")" = "$domain" ] || die "restauration annulée, rien n'a changé."
+      ask "Pour confirmer, tapez $word" ""
+      [ "$(lower "$answer")" = "$word" ] || die "restauration annulée, rien n'a changé."
     fi
   elif [ -z "$replace" ] && [ -z "$yes" ]; then
     say "Si ce serveur remplace l'ancien, il continuera ses sauvegardes au même endroit. L'ancien ne doit alors plus servir."
@@ -211,6 +323,12 @@ fetch_backup() {
 load_backup() {
   compose up -d --wait --wait-timeout "$TIMEOUT" db || die "la base de données ne démarre pas. La cause est dans : gadia logs db"
   forget_restored
+  if has_database gadia_previous || ! in_volume '[ ! -e files.previous ]'; then
+    die "des données d'une ancienne restauration existent encore (base gadia_previous, dossier files.previous). Vérifiez-les, puis supprimez-les."
+  fi
+  if [ "$origin" = new ] && [ "$(database psql -U gadia -d gadia -Atc "select count(*) from pg_tables where schemaname = 'public'")" != 0 ]; then
+    die "ce serveur a déjà des données dans sa base. Rien n'a changé."
+  fi
   admin -c 'create database gadia_restored' || die "la base n'a pas pu être préparée."
   helper 'cat /backup/database.dump' |
     database pg_restore -U gadia -d gadia_restored --exit-on-error --single-transaction --no-owner ||
@@ -227,12 +345,55 @@ load_backup() {
 # Before the exchange, a failure only leaves copies to remove
 abandon() {
   clean_staging
-  rm -rf "$GADIA_DIR/restore"
-  case "$(restore_state)" in '' | new) if [ -n "${loading:-}" ]; then forget_restored; fi ;; esac
+  case "$(restore_step)" in
+    '' | new | lost)
+      rm -rf "$GADIA_DIR/restore"
+      if [ -n "${loading:-}" ]; then forget_restored; fi
+      ;;
+  esac
+}
+
+# Leaves in $origin what this server is, whatever its files or volumes are named
+find_origin() {
+  local step
+  step=$(restore_step)
+  read_restore
+  adopt=''
+  case "$step" in
+    new) origin=new ;;
+    lost)
+      origin=lost
+      rm -f "$ENV_FILE"
+      ;;
+    *)
+      origin=
+      if [ ! -f "$ENV_FILE" ]; then
+        origin=new
+        if docker volume inspect "${PROJECT}_db" >/dev/null 2>&1 ||
+          [ -n "$(docker ps -aq --filter "label=com.docker.compose.project=$PROJECT")" ]; then
+          origin=lost
+        fi
+      fi
+      ;;
+  esac
+}
+
+# The files of a school in S3 are not in the backup. Two servers that use the
+# same ones would erase them for each other.
+check_storage() {
+  local name
+  [ "$storage" = s3 ] || return 0
+  if [ -z "$origin" ]; then
+    for name in STORAGE_DISK S3_BUCKET S3_ENDPOINT; do
+      [ "$(setting $name)" = "$(ENV_FILE=$base setting $name)" ] ||
+        die "les fichiers de cette sauvegarde sont dans le stockage S3 d'un autre serveur. Les partager pourrait les détruire."
+    done
+  fi
+  warn "les fichiers de l'établissement sont dans S3 : ils ne sont pas restaurés, et ce serveur utilise ceux qui s'y trouvent."
 }
 
 restore() {
-  local from='' snapshot='' given='' replace='' yes='' existing='' fresh='' loading=''
+  local from='' snapshot='' given='' replace='' yes='' cancel='' loading='' step
   local manifest='' storage postgres size_mb='' snapshot_date='' target base restart_caddy=''
   # Used by the functions of the installation
   image='' domain='' https='' cert='' key='' http_port='' https_port='' local_port=''
@@ -240,6 +401,7 @@ restore() {
     case "$1" in
       --yes) yes=1 && shift && continue ;;
       --replace) replace=1 && shift && continue ;;
+      --cancel) cancel=1 && shift && continue ;;
       --from | --snapshot | --image) [ $# -ge 2 ] || misuse "il manque une valeur après $1" ;;
       *) misuse "option inconnue : $1" ;;
     esac
@@ -251,17 +413,30 @@ restore() {
     shift 2
   done
   [ ! -f "$ENV_FILE" ] || check_settings
-  [ -n "$from" ] || [ -f "$BACKUP_FILE" ] || die "indiquez où sont les sauvegardes avec --from."
+  step=$(restore_step)
+  if [ -z "$cancel" ] && [ "$step" != starting ]; then
+    [ -n "$from" ] || [ -f "$BACKUP_FILE" ] || die "indiquez où sont les sauvegardes avec --from."
+  fi
   mkdir -p "$GADIA_DIR" 2>/dev/null && [ -w "$GADIA_DIR" ] || die "$GADIA_DIR n'est pas modifiable. Relancez la commande avec sudo."
   lock
-  if [ "$(restore_state)" != new ]; then
-    recover
-    if docker volume inspect "${PROJECT}_db" >/dev/null 2>&1; then existing=1; fi
+  if [ -n "$cancel" ]; then
+    cancel_restore
+    return 0
   fi
-  [ -n "$existing" ] || fresh=1
+  if [ "$step" = starting ]; then
+    if [ -n "$given" ]; then
+      find_image "$given"
+      (umask 077 && sed "s|^GADIA_IMAGE=.*|GADIA_IMAGE=$given|" "$ENV_FILE" >"$ENV_FILE.new") && mv "$ENV_FILE.new" "$ENV_FILE" ||
+        die "la version n'a pas pu être changée dans $ENV_FILE."
+    fi
+    recover
+    say "Restauration terminée."
+    return 0
+  fi
+  recover
+  find_origin
   [ -f "$GADIA_DIR/compose.yml" ] || write_files
   docker volume create "${PROJECT}_backup" >/dev/null
-  # Shell variables of this function are still there when it dies
   on_exit abandon
 
   say "Lecture des sauvegardes…"
@@ -279,33 +454,26 @@ restore() {
   storage=$(printf '%s' "$manifest" | json_field storage)
   image=${given:-$(printf '%s' "$manifest" | json_field image)}
   find_image "$image"
-  if [ -f "$ENV_FILE" ] && [ -n "$existing" ]; then
-    domain=$(setting GADIA_DOMAIN)
-    confirm_restore
-  elif [ -n "$existing" ]; then
-    domain="ce serveur"
-    if [ -z "$yes" ]; then domain=remplacer; fi
-    confirm_restore
-  else
-    confirm_restore
+  domain=$(setting GADIA_DOMAIN)
+  confirm_restore
+  if [ "$storage" = s3 ] && [ "$origin" = new ] && [ -z "$replace" ]; then
+    die "les fichiers de cet établissement sont dans S3, et un serveur d'essai pourrait les détruire. Si ce serveur remplace l'ancien, ajoutez --replace."
   fi
   [ "$(free_kb "$GADIA_DIR")" -ge $(((2 * size_mb + 1024) * 1024)) ] ||
     die "il n'y a pas assez de place sur le disque. Il faut $((2 * size_mb / 1024 + 1)) Go libres."
-  if [ "$storage" = s3 ]; then
-    warn "les fichiers de l'établissement sont dans S3 : ils ne sont pas restaurés, et ce serveur utilisera les mêmes que l'ancien."
-  fi
 
   say "Lecture de la sauvegarde du ${snapshot_date}…"
   fetch_backup
   # The address and the ports belong to the server, everything else to the data
   base=$GADIA_DIR/restore/gadia.env
-  if [ -f "$ENV_FILE" ] && [ -n "$existing" ]; then target=$ENV_FILE; else target=$base; fi
+  check_storage
+  if [ -z "$origin" ]; then target=$ENV_FILE; else target=$base; fi
   domain=$(ENV_FILE=$target setting GADIA_DOMAIN)
   https=$(ENV_FILE=$target setting GADIA_HTTPS)
   http_port=${GADIA_HTTP_PORT:-$(ENV_FILE=$target setting GADIA_HTTP_PORT)}
   https_port=${GADIA_HTTPS_PORT:-$(ENV_FILE=$target setting GADIA_HTTPS_PORT)}
   local_port=${GADIA_LOCAL_PORT:-$(ENV_FILE=$target setting GADIA_LOCAL_PORT)}
-  if [ "$target" = "$base" ]; then
+  if [ -n "$origin" ]; then
     check_server
     if [ -f "$GADIA_DIR/restore/certs/cert.pem" ]; then
       cp -p "$GADIA_DIR/restore/certs/"*.pem "$GADIA_DIR/certs/"
@@ -314,13 +482,14 @@ restore() {
     if [ -f "$GADIA_DIR/restore/compose.override.yml" ] && [ ! -f "$GADIA_DIR/compose.override.yml" ]; then
       cp "$GADIA_DIR/restore/compose.override.yml" "$GADIA_DIR/"
     fi
-    if [ -n "$fresh" ]; then set_restore_state new; fi
+    if [ "$origin" = new ] && [ "$backup_env" = "$RESTORE_ENV" ]; then adopt=$replace; fi
+    set_step "$origin" || die "l'avancement n'a pas pu être écrit dans $GADIA_DIR."
     write_settings "$base" "$ENV_FILE"
   fi
   say "Téléchargement des composants manquants…"
   pull_components
-  # Creates the volumes and the networks. Nothing changes for those in place.
-  if [ -n "$fresh" ]; then compose create || die "Gadia n'a pas pu être préparé."; fi
+  # Creates the volumes and the networks
+  if [ "$origin" = new ]; then compose create || die "Gadia n'a pas pu être préparé."; fi
 
   say "Chargement des données…"
   loading=1
@@ -329,20 +498,22 @@ restore() {
 
   say "Mise en place…"
   if ! (swap) || ! (start); then
-    say "La restauration a échoué : retour aux données précédentes."
-    roll_back
-    if [ -z "$fresh" ]; then (start) || true; fi
+    case "$(restore_step)" in
+      swapping | starting)
+        say "La restauration a échoué : retour aux données précédentes."
+        roll_back
+        ;;
+    esac
+    [ -z "$origin" ] || die "la restauration a échoué, la cause est ci-dessus. Relancez gadia restore, ou annulez-la : gadia restore --cancel"
+    (start) || true
     die "la restauration a échoué, la cause est ci-dessus. Les données précédentes sont de nouveau en place."
   fi
   commit
-  link_command
-
-  if [ -n "$fresh" ] && [ -n "$replace" ] && [ "$backup_env" != "$BACKUP_FILE" ]; then
-    mv "$backup_env" "$BACKUP_FILE"
-    backup_env=$BACKUP_FILE
-    schedule_backups
-    say "Les sauvegardes continuent dans $(backup_setting GADIA_BACKUP). Ne remettez pas l'ancien serveur en marche."
-  fi
-  [ -f "$BACKUP_FILE" ] || warn "ce serveur n'est pas sauvegardé. Pour choisir où : gadia backup --to <destination>"
   say "Restauration terminée : les données sont celles du $snapshot_date."
+  if [ -n "$adopt" ]; then
+    clean_staging
+    unlock
+    # Tells the former server that it is replaced
+    "$BASH" "$GADIA_DIR/bin/gadia" backup || warn "la première sauvegarde de ce serveur a échoué. Une fois la cause réglée, lancez : gadia backup"
+  fi
 }
