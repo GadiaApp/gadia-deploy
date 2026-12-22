@@ -2,8 +2,23 @@
 # Installs and runs Gadia on a server. Only needs Docker.
 set -euo pipefail
 
-GADIA_DIR=${GADIA_DIR:-/opt/gadia}
+# Folder above the one of this script: the sources, or an installation
+source_dir() {
+  local file=${BASH_SOURCE[0]} target
+  while [ -L "$file" ]; do
+    target=$(readlink "$file")
+    case "$target" in /*) file=$target ;; *) file=$(dirname "$file")/$target ;; esac
+  done
+  (cd "$(dirname "$file")/.." && pwd)
+}
+
+if [ -z "${GADIA_DIR:-}" ]; then
+  GADIA_DIR=$(source_dir)
+  [ -f "$GADIA_DIR/compose.yml" ] || GADIA_DIR=/opt/gadia
+fi
 PROJECT=${GADIA_PROJECT:-gadia}
+TIMEOUT=${GADIA_TIMEOUT:-120}
+SECRETS=(APP_KEY MFA_KEY_BASE64 JWT_PRIVATE_KEY_BASE64 JWT_PUBLIC_KEY_BASE64 DB_PASSWORD)
 ENV_FILE=$GADIA_DIR/gadia.env
 MIN_DISK_KB=$((5 * 1024 * 1024))
 MIN_MEMORY=$((1900 * 1024 * 1024))
@@ -51,7 +66,7 @@ compose() {
   (
     while IFS= read -r line; do
       export "${line?}"
-    done < <(grep -E '^(GADIA_[A-Z0-9_]*|DB_PASSWORD)=' "$ENV_FILE")
+    done < <(grep -E '^(GADIA_[A-Z0-9_]*|DB_PASSWORD|TRUSTED_PROXIES)=' "$ENV_FILE")
     overlay=https
     [ "${GADIA_HTTPS:-}" != proxy ] || overlay=proxy
     files=(-f "$GADIA_DIR/compose.yml" -f "$GADIA_DIR/compose.$overlay.yml")
@@ -83,10 +98,23 @@ check_docker() {
     die "Docker Compose $version est trop ancien, il faut la version 2.30 ou plus."
 }
 
-check_installed() {
-  if [ -e "$ENV_FILE" ] && [ ! -r "$ENV_FILE" ]; then
-    die "$ENV_FILE n'est pas lisible. Relancez la commande avec sudo."
+# The content of a bad line is never shown: it may be a secret
+check_settings() {
+  local line name
+  [ -r "$ENV_FILE" ] || die "$ENV_FILE n'est pas lisible. Relancez la commande avec sudo."
+  if grep -q $'\r' "$ENV_FILE"; then
+    die "$ENV_FILE a des fins de ligne Windows. Corrigez-le avec : sed -i 's/\\r\$//' $ENV_FILE"
   fi
+  line=$(grep -nEv '^([A-Za-z_][A-Za-z0-9_]*=.*|#.*|[[:space:]]*)$' "$ENV_FILE" | head -1 | cut -d: -f1) || true
+  [ -z "$line" ] || die "la ligne $line de $ENV_FILE n'est pas de la forme NOM=valeur, sans espace autour du signe égal."
+  for name in "${SECRETS[@]}"; do
+    [ -n "$(setting "$name")" ] ||
+      die "$name manque dans $ENV_FILE. Reprenez ce fichier dans votre copie : une nouvelle valeur rendrait des données illisibles."
+  done
+}
+
+check_installed() {
+  [ ! -e "$ENV_FILE" ] || check_settings
   [ -f "$ENV_FILE" ] || die "Gadia n'est pas installé dans $GADIA_DIR. Lancez d'abord : gadia install"
 }
 
@@ -156,11 +184,16 @@ check_certificate() {
       let certificate, privateKey
       try { certificate = new X509Certificate(cert) } catch { stop("le certificat n\u2019est pas au format PEM.") }
       try { privateKey = createPrivateKey(key) } catch { stop("la clé n\u2019est pas au format PEM, ou elle est protégée par un mot de passe.") }
+      const others = (cert.match(/-----BEGIN CERTIFICATE-----[^-]+-----END CERTIFICATE-----/g) ?? []).slice(1)
+      if (!certificate.checkPrivateKey(privateKey) && others.some((other) => new X509Certificate(other).checkPrivateKey(privateKey)))
+        stop("les certificats sont dans le mauvais ordre : celui du domaine doit être le premier du fichier.")
       if (!certificate.checkPrivateKey(privateKey)) stop("la clé ne correspond pas au certificat.")
       if (!certificate.checkHost(domain)) stop(`le certificat ne couvre pas ${domain}. Il couvre : ${certificate.subjectAltName ?? certificate.subject}`)
       const day = (date) => new Date(date).toLocaleDateString("fr-FR")
       if (new Date(certificate.validTo) < new Date()) stop(`le certificat a expiré le ${day(certificate.validTo)}.`)
       if (new Date(certificate.validFrom) > new Date()) stop(`le certificat ne sera valable que le ${day(certificate.validFrom)}.`)
+      if (others.length === 0 && certificate.issuer !== certificate.subject)
+        console.error("Attention : le fichier ne contient pas de certificat intermédiaire. Des navigateurs le refuseront si votre fournisseur en donne un.")
     ' "$domain" || exit 1
 }
 
@@ -176,23 +209,35 @@ check_port() {
     esac
 }
 
+# free_kb <folder>: the least free space, there or where Docker keeps its data
+free_kb() {
+  local docker_dir
+  docker_dir=$(docker info --format '{{.DockerRootDir}}')
+  # Absent when Docker runs in a virtual machine
+  [ -d "$docker_dir" ] || docker_dir=$1
+  df -Pk "$1" "$docker_dir" | awk 'NR > 1 && (min == "" || $4 < min) { min = $4 } END { print min }'
+}
+
+check_ports() {
+  local port ports="$http_port $https_port" ours
+  if [ "$https" = proxy ]; then ports=127.0.0.1:$local_port; fi
+  ours=$(docker ps --filter "label=com.docker.compose.project=$PROJECT" --format '{{.Ports}}')
+  for port in $ports; do
+    # Already held by Gadia
+    case "$ours" in *":${port##*:}->"*) continue ;; esac
+    check_port "$port"
+  done
+}
+
 check_server() {
   local free memory parent=$GADIA_DIR
   while [ ! -d "$parent" ]; do parent=$(dirname "$parent"); done
   [ -w "$parent" ] || die "$parent n'est pas modifiable. Relancez la commande avec sudo."
-  free=$(df -Pk "$parent" | awk 'NR == 2 { print $4 }')
+  free=$(free_kb "$parent")
   [ "$free" -ge "$MIN_DISK_KB" ] || die "il reste $((free / 1024 / 1024)) Go sur le disque, il en faut au moins 5."
   memory=$(docker info --format '{{.MemTotal}}')
   [ "$memory" -ge "$MIN_MEMORY" ] || warn "ce serveur a moins de 2 Go de mémoire, Gadia risque d'être lent."
-
-  # Gadia already holds its own ports
-  [ -z "$(docker ps -q --filter "label=com.docker.compose.project=$PROJECT")" ] || return 0
-  if [ "$https" = proxy ]; then
-    check_port "127.0.0.1:$local_port"
-  else
-    check_port "$http_port"
-    check_port "$https_port"
-  fi
+  check_ports
 }
 
 check_dns() {
@@ -200,15 +245,6 @@ check_dns() {
     require("node:dns").lookup(process.argv[1], (error) => process.exit(error ? 1 : 0))
   ' "$domain" 2>/dev/null ||
     warn "$domain ne mène encore à aucun serveur. Ajoutez-le chez votre fournisseur de nom de domaine."
-}
-
-source_dir() {
-  local file=${BASH_SOURCE[0]} target
-  while [ -L "$file" ]; do
-    target=$(readlink "$file")
-    case "$target" in /*) file=$target ;; *) file=$(dirname "$file")/$target ;; esac
-  done
-  (cd "$(dirname "$file")/.." && pwd)
 }
 
 write_files() {
@@ -241,18 +277,20 @@ write_settings() (
   trap 'rm -f "$new"' EXIT
   managed='^(GADIA_IMAGE|GADIA_DOMAIN|GADIA_HTTPS|GADIA_IPV6|GADIA_HTTP_PORT|GADIA_HTTPS_PORT|GADIA_LOCAL_PORT)='
   if [ -f "$ENV_FILE" ]; then
-    grep -Ev "$managed" "$ENV_FILE" >"$new"
+    # The end of a last line without a line break is added
+    awk 1 "$ENV_FILE" | grep -Ev "$managed" >"$new"
   else
     {
       say "# Réglages de Gadia. Ce fichier contient les secrets : gardez-le privé, et"
       say "# conservez-en une copie en lieu sûr. Sans lui, les données sont perdues."
-      docker run --rm --network none "$image" keys
+      docker run --rm --network none --log-driver none "$image" keys
     } >"$new"
-    [ "$(grep -Ec '^(APP_KEY|MFA_KEY_BASE64|JWT_PRIVATE_KEY_BASE64|JWT_PUBLIC_KEY_BASE64|DB_PASSWORD)=.' "$new")" -eq 5 ] ||
+    [ "$(grep -Ec '^(APP_KEY|MFA_KEY_BASE64|JWT_PRIVATE_KEY_BASE64|JWT_PUBLIC_KEY_BASE64|DB_PASSWORD)=.' "$new")" -eq ${#SECRETS[@]} ] ||
       die "les secrets n'ont pas pu être créés avec l'image $image."
   fi
   ipv6=true
-  if [ -d /proc/net ] && [ ! -s /proc/net/if_inet6 ]; then ipv6=false; fi
+  # Read, since the files of /proc always have a size of 0
+  if [ -d /proc/net ] && ! grep -q . /proc/net/if_inet6 2>/dev/null; then ipv6=false; fi
   cat >>"$new" <<END
 GADIA_IMAGE=$image
 GADIA_DOMAIN=$domain
@@ -272,13 +310,13 @@ is_ready() {
 }
 
 start() {
-  local deadline=$((SECONDS + 120))
-  if ! compose up -d --wait --wait-timeout 120 --remove-orphans; then
-    compose logs --tail 20 --no-log-prefix migrate web >&2 || true
+  local deadline=$((SECONDS + TIMEOUT))
+  if ! compose up -d --wait --wait-timeout "$TIMEOUT" --remove-orphans; then
+    compose logs --tail 20 migrate web worker >&2 || true
     die "Gadia n'a pas démarré. Les derniers messages sont ci-dessus."
   fi
   # Caddy only reads the certificate when it starts
-  if [ -n "${cert:-}" ]; then compose restart caddy; fi
+  if [ -n "${restart_caddy:-}" ]; then compose restart caddy; fi
   until is_ready; do
     [ $SECONDS -lt $deadline ] || {
       compose logs --tail 20 --no-log-prefix web >&2 || true
@@ -290,16 +328,33 @@ start() {
 }
 
 wait_https() {
-  local deadline=$((SECONDS + 60)) name
-  [ "$(setting GADIA_HTTPS)" != proxy ] || return 0
-  name=$(setting GADIA_DOMAIN)
-  until certificate_days "$name" >/dev/null; do
+  local name mode deadline
+  name=$(setting GADIA_DOMAIN) mode=$(setting GADIA_HTTPS)
+  # Obtaining a certificate takes longer than reading one
+  if [ "$mode" = auto ]; then deadline=$((SECONDS + 60)); else deadline=$((SECONDS + 10)); fi
+  until [ "$mode" = proxy ]; do
+    case "$(certificate "$name" || true)" in *" yes "*) break ;; esac
     if [ $SECONDS -ge $deadline ]; then
-      warn "le certificat de $name n'est pas encore en place. Pour trouver la cause : gadia doctor"
+      say "Gadia a démarré, mais https://$name n'est pas encore accessible."
+      warn "le certificat de $name n'est pas en place. Pour trouver la cause : gadia doctor"
       return 0
     fi
     sleep 1
   done
+  say "Gadia fonctionne : https://$name"
+}
+
+# Two installations at once would each create their own secrets
+lock() {
+  local owner
+  if ! mkdir "$GADIA_DIR/.lock" 2>/dev/null; then
+    owner=$(cat "$GADIA_DIR/.lock/pid" 2>/dev/null || true)
+    if [ -z "$owner" ] || kill -0 "$owner" 2>/dev/null; then
+      die "une autre installation est en cours. Si ce n'est pas le cas, supprimez $GADIA_DIR/.lock"
+    fi
+  fi
+  echo $$ >"$GADIA_DIR/.lock/pid"
+  trap 'rm -rf "$GADIA_DIR/.lock"' EXIT
 }
 
 link_command() {
@@ -309,10 +364,8 @@ link_command() {
 }
 
 install() {
-  local yes='' answer=''
-  if [ -e "$ENV_FILE" ] && [ ! -r "$ENV_FILE" ]; then
-    die "$ENV_FILE n'est pas lisible. Relancez la commande avec sudo."
-  fi
+  local yes='' answer='' restart_caddy=''
+  [ ! -e "$ENV_FILE" ] || check_settings
   image=$(setting GADIA_IMAGE)
   domain=$(setting GADIA_DOMAIN)
   https=$(setting GADIA_HTTPS)
@@ -356,6 +409,7 @@ install() {
   valid_domain "$domain" || die "le domaine n'est pas valide : $domain. Écrivez-le sans https:// ni /."
   case "$https" in auto | files | proxy) ;; *) die "--https accepte auto, files ou proxy." ;; esac
   if [ "$https" = files ]; then
+    restart_caddy=1
     if [ -z "$cert$key" ] && [ -f "$GADIA_DIR/certs/cert.pem" ]; then
       cert=$GADIA_DIR/certs/cert.pem key=$GADIA_DIR/certs/key.pem
       check_certificate
@@ -370,11 +424,15 @@ install() {
   check_dns
 
   say "Installation dans ${GADIA_DIR}…"
+  mkdir -p "$GADIA_DIR"
+  lock
   write_files
   write_settings
+  say "Téléchargement des composants manquants…"
+  compose pull --quiet --policy missing || die "un composant n'a pas pu être téléchargé. Vérifiez la connexion à Internet du serveur."
+  say "Démarrage…"
   start
   link_command
-  say "Gadia fonctionne : https://$domain"
   if [ "$https" = proxy ]; then
     say "Votre proxy doit envoyer les requêtes vers http://127.0.0.1:$local_port et indiquer l'adresse du visiteur dans l'en-tête X-Forwarded-For."
   fi
@@ -442,11 +500,16 @@ report() {
   if [ -n "${4:-}" ]; then printf '           → %s\n' "$4"; fi
 }
 
-# Prints "days left", or nothing without a certificate
-certificate_days() {
+# certificate <domain>: prints the days left, whether it covers the domain
+# (yes or no) and whether its chain is complete. Nothing without certificate.
+certificate() {
   compose exec -T web node -e '
     const socket = require("node:tls").connect({ host: "caddy", port: 443, servername: process.argv[1], rejectUnauthorized: false, timeout: 5000 }, () => {
-      console.log(Math.floor((new Date(socket.getPeerCertificate().valid_to) - Date.now()) / 86400000))
+      const { raw, valid_to: end } = socket.getPeerCertificate()
+      const days = Math.floor((new Date(end) - Date.now()) / 86400000)
+      const covers = new (require("node:crypto").X509Certificate)(raw).checkHost(process.argv[1])
+      const alone = socket.authorizationError === "UNABLE_TO_VERIFY_LEAF_SIGNATURE"
+      console.log(days, covers ? "yes" : "no", alone ? "alone" : "complete")
       socket.end()
     })
     for (const event of ["error", "timeout"]) socket.on(event, () => process.exit(1))
@@ -454,11 +517,11 @@ certificate_days() {
 }
 
 doctor() {
-  local free memory service state stopped='' health days mode
+  local free memory service state stopped='' health found days covers chain mode message
   domain=$(setting GADIA_DOMAIN) image=$(setting GADIA_IMAGE) https=$(setting GADIA_HTTPS)
   report OK Docker "$(docker version --format '{{.Server.Version}}'), Compose $(docker compose version --short)"
 
-  free=$(df -Pk "$GADIA_DIR" | awk 'NR == 2 { print int($4 / 1024 / 1024) }')
+  free=$(($(free_kb "$GADIA_DIR") / 1024 / 1024))
   if [ "$free" -ge 5 ]; then
     report OK Disque "$free Go libres"
   elif [ "$free" -ge 1 ]; then
@@ -488,6 +551,15 @@ doctor() {
     report OK Services "tous en marche"
   else
     report Problème Services "${stopped#, }" "Lancez : gadia start. Si le problème revient : gadia logs"
+  fi
+
+  if [ "$https" != proxy ] && [ "$(state caddy)" != "en marche" ]; then
+    http_port=$(setting GADIA_HTTP_PORT) https_port=$(setting GADIA_HTTPS_PORT)
+    if message=$(check_ports 2>&1); then
+      report OK Ports "libres"
+    else
+      report Problème Ports "${message#Erreur : }"
+    fi
   fi
 
   # Asked even when the answer is 503: it says which part is missing
@@ -522,18 +594,25 @@ doctor() {
 
   if [ "$https" = proxy ]; then
     report OK Certificat "géré par votre proxy, non vérifié"
+  elif [ "$(state web)" != "en marche" ]; then
+    report Attention Certificat "non vérifié, car web ne fonctionne pas"
   else
-    days=$(certificate_days "$domain") || days=''
+    found=$(certificate "$domain") || found=''
+    read -r days covers chain <<<"$found" || true
     if [ -z "$days" ]; then
       if [ "$https" = auto ]; then
         report Problème Certificat "absent" "Le domaine doit mener à ce serveur, et les ports 80 et 443 être ouverts sur Internet. Détails : gadia logs caddy"
       else
         report Problème Certificat "absent" "Lancez : gadia start. Détails : gadia logs caddy"
       fi
+    elif [ "$covers" != yes ]; then
+      report Problème Certificat "il ne couvre pas $domain" "$(renewal)"
     elif [ "$days" -lt 0 ]; then
       report Problème Certificat "expiré" "$(renewal)"
     elif [ "$days" -lt 14 ]; then
       report Attention Certificat "expire dans $days jours" "$(renewal)"
+    elif [ "$chain" = alone ]; then
+      report Attention Certificat "certificat intermédiaire absent, ou autorité interne à l'établissement" "Si des navigateurs le refusent, ajoutez le certificat intermédiaire à la suite du vôtre, dans le même fichier."
     else
       report OK Certificat "valable encore $days jours"
     fi
@@ -557,7 +636,7 @@ case "$command" in
     check_docker
     check_installed
     case "$command" in
-      start) start && say "Gadia fonctionne : https://$(setting GADIA_DOMAIN)" ;;
+      start) start ;;
       stop) compose stop && say "Gadia est arrêté. Les données sont conservées." ;;
       logs) logs "$@" ;;
       status) status ;;

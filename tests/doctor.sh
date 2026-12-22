@@ -55,7 +55,7 @@ service start db
 
 echo "5. The web server is stopped"
 service stop web
-expect 1 doctor "Problème *Services.*web"
+expect 1 doctor "Problème *Services.*web" "Certificat.*non vérifié"
 service start web
 
 echo "6. The settings can be read by everyone"
@@ -68,12 +68,36 @@ self_signed 10
 apply_certificate
 expect 0 doctor "Attention *Certificat.*jours"
 
-echo "8. The certificate is missing"
+echo "8. The certificate does not suit"
+sed -i.bak 's/^GADIA_DOMAIN=.*/GADIA_DOMAIN=lycee.example.com/' "$env"
+expect 1 doctor "Problème *Certificat" "gadia start"
+gadia start || fail "start"
+grep -q "pas encore accessible" "$work/out" || fail "start should not promise a working address"
+expect 1 doctor "Problème *Certificat.*ne couvre pas lycee.example.com"
+mv "$env.bak" "$env"
+openssl req -new -newkey rsa:2048 -nodes -subj "/CN=leaf" -keyout "$work/leaf.key" -out "$work/leaf.csr" 2>/dev/null
+openssl x509 -req -in "$work/leaf.csr" -CA "$work/cert.pem" -CAkey "$work/key.pem" -set_serial 7 -days 90 \
+  -extfile <(printf 'subjectAltName=DNS:%s' "$domain") -out "$work/leaf.pem" 2>/dev/null
+gadia install --yes --https files --cert "$work/leaf.pem" --key "$work/leaf.key" || fail "the installation should succeed"
+grep -q "Attention.*intermédiaire" "$work/out" || fail "install should warn about the missing intermediate"
+expect 0 doctor "Attention *Certificat.*intermédiaire"
+
+echo "9. The worker crashes in a loop"
+cat >"$GADIA_DIR/compose.override.yml" <<END
+services:
+  worker: { entrypoint: [sh, -c, "sleep 1; exit 1"] }
+END
+if GADIA_TIMEOUT=15 gadia start; then fail "start should report the failure"; fi
+for _ in 1 2 3 4; do expect 1 status; done
+rm "$GADIA_DIR/compose.override.yml"
+gadia start || fail "start"
+
+echo "10. The certificate is missing"
 service stop caddy
 expect 1 doctor "Problème *Services.*caddy" "Problème *Certificat"
 service start caddy
 
-echo "9. Everything works again"
+echo "11. Everything works again"
 expect 0 status
 expect 0 doctor
 

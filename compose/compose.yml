@@ -16,7 +16,7 @@ x-app: &app
     DB_USER: gadia
     DB_DATABASE: gadia
     # Caddy, or the proxy of the server, on the private networks of Docker
-    TRUSTED_PROXIES: loopback,uniquelocal
+    TRUSTED_PROXIES: ${TRUSTED_PROXIES:-loopback,uniquelocal}
   read_only: true
   tmpfs: [/tmp]
   cap_drop: [ALL]
@@ -85,6 +85,20 @@ services:
     volumes: [files:/data]
     networks: [front, back]
     restart: unless-stopped
+    # Alive for 5 seconds: a worker that crashes in a loop is never healthy
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - >-
+          const { readFileSync: read } = require("node:fs");
+          const start = read("/proc/1/stat", "utf8").split(") ")[1].split(" ")[19] / 100;
+          process.exit(read("/proc/uptime", "utf8").split(" ")[0] - start >= 5 ? 0 : 1)
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+      start_interval: 1s
     # Time to finish a job. A job cut short is run again.
     stop_grace_period: 60s
     depends_on:

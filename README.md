@@ -38,7 +38,7 @@ Tout se trouve dans `/opt/gadia` :
 - `compose.override.yml` : à créer pour adapter Compose. Gadia ne le modifie jamais.
 - Les autres fichiers sont remplacés par Gadia : ne pas les modifier.
 
-Avec un proxy existant, celui-ci doit envoyer les requêtes vers `http://127.0.0.1:3333` et indiquer l'adresse du visiteur dans l'en-tête `X-Forwarded-For`. Sinon, toute l'école partage une seule limite de débit.
+Avec un proxy existant, celui-ci doit envoyer les requêtes vers `http://127.0.0.1:3333` et indiquer l'adresse du visiteur dans l'en-tête `X-Forwarded-For`. S'il y a un second proxy devant lui, ajouter son adresse dans `gadia.env` : `TRUSTED_PROXIES=loopback,uniquelocal,192.0.2.10`. Sinon, toute l'école partage une seule limite de débit.
 
 ## L'image
 
@@ -66,7 +66,7 @@ Ces réglages sont obligatoires :
 
 `APP_URL`, `APP_KEY`, `MFA_KEY_BASE64`, `JWT_PRIVATE_KEY_BASE64`, `JWT_PUBLIC_KEY_BASE64`, `DB_HOST`, `DB_USER`, `DB_PASSWORD`, `DB_DATABASE`.
 
-Le [`.env.example` de l'API](https://github.com/GadiaApp/gadia-api/blob/main/.env.example) explique chaque réglage. Les clés et le mot de passe de la base se créent avec `(umask 077; docker run --rm gadia:dev keys > gadia.env)` ; ce fichier doit rester privé. **Ne pas le donner tel quel à l'image** : il est fait pour le développement. L'image fixe déjà `NODE_ENV`, `HOST`, `PORT` et `STORAGE_PATH`, à ne pas changer. Elle propose aussi `TZ=Europe/Paris`, `LOG_LEVEL=info`, `DB_PORT=5432`, `LIMITER_STORE=database` et `STORAGE_DISK=local`.
+Le [`.env.example` de l'API](https://github.com/GadiaApp/gadia-api/blob/main/.env.example) explique chaque réglage. Les clés et le mot de passe de la base se créent avec `(umask 077; docker run --rm --log-driver none gadia:dev keys > gadia.env)` ; ce fichier doit rester privé. **Ne pas le donner tel quel à l'image** : il est fait pour le développement. L'image fixe déjà `NODE_ENV`, `HOST`, `PORT` et `STORAGE_PATH`, à ne pas changer. Elle propose aussi `TZ=Europe/Paris`, `LOG_LEVEL=info`, `DB_PORT=5432`, `LIMITER_STORE=database` et `STORAGE_DISK=local`.
 
 ### Exemple
 
