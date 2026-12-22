@@ -409,7 +409,8 @@ start() {
   compose up -d --wait --wait-timeout "$TIMEOUT" --remove-orphans db || not_started
   # Without a limit: it may take long on a large database
   compose up -d --no-deps migrate || not_started
-  container=$(compose ps -aq migrate) && [ "$(docker wait "$container")" = 0 ] || not_started
+  container=$(compose ps -aq migrate) || not_started
+  [ "$(docker wait "$container")" = 0 ] || not_started
   # Before "web", so that visitors only reach a version that works
   compose up -d --wait --wait-timeout "$TIMEOUT" --no-deps worker || not_started
   compose up -d --wait --wait-timeout "$TIMEOUT" --remove-orphans || not_started

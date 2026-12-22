@@ -214,7 +214,7 @@ update() {
   # Named by compose.yml: older versions of Compose want it even here
   : >"$UPDATE_DIR/compose/gadia.env"
   restic=$(sed -n 's/^RESTIC_IMAGE=//p' "$UPDATE_DIR/cli/backup.sh")
-  (GADIA_DIR=$UPDATE_DIR/compose ENV_FILE=$ENV_FILE.restored RESTIC_IMAGE=${restic:-$RESTIC_IMAGE} && pull_components)
+  GADIA_DIR=$UPDATE_DIR/compose ENV_FILE=$ENV_FILE.restored RESTIC_IMAGE=${restic:-$RESTIC_IMAGE} pull_components
   size=$(admin -Atc "select pg_database_size('gadia') / 1024") || die "la base de données ne répond pas. Lancez : gadia start"
   [ "$(free_kb "$GADIA_DIR")" -ge $((size + 1024 * 1024)) ] ||
     die "il n'y a pas assez de place sur le disque. Il faut $((size / 1024 / 1024 + 2)) Go libres."

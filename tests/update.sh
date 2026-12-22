@@ -46,7 +46,7 @@ mv "$work/away" "$work/backups"
 printf 'non\n' | gadia update --image "$new" && fail "a refusal should stop the update"
 gadia update --yes --image "$image" || fail "an update to the same version should succeed"
 grep -q "déjà à jour" "$work/out" || fail "the command should say that there is nothing to do"
-[ "$before" = "$(started)" ] && [ "$program" = "$(program)" ] || fail "Gadia should not have changed"
+[ "$before $program" = "$(started) $(program)" ] || fail "Gadia should not have changed"
 clean
 
 echo "2. The update"

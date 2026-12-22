@@ -90,7 +90,7 @@ if [ "$part" = all ] || [ "$part" = interrupted ]; then
   gadia start || fail "start should finish the update"
   ready || fail "Gadia should answer"
   [ "$(image_setting)" = "$new" ] || fail "the new version should be used"
-  [ "$(value)" = kept ] && [ "$(sql "select added from proof")" = yes ] || fail "the data should be migrated"
+  [ "$(value) $(sql "select added from proof")" = "kept yes" ] || fail "the data should be migrated"
   clean
 fi
 
