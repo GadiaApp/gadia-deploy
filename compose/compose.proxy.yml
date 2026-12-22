@@ -1,0 +1,7 @@
+# A proxy already installed on the server handles HTTPS and sends the
+# requests to this local port. It must give the address of the visitor in
+# the X-Forwarded-For header.
+services:
+  web:
+    ports:
+      - 127.0.0.1:${GADIA_LOCAL_PORT:-3333}:3333

@@ -50,6 +50,7 @@ COPY --from=api /src/build ./
 COPY --from=api-source LICENSE ./
 COPY --from=frontend /src/dist/gadia/browser ./public
 COPY --from=frontend /src/dist/gadia/3rdpartylicenses.txt ./public/licenses.txt
+COPY keys.mjs /usr/local/lib/gadia/
 COPY --chmod=755 entrypoint.sh /usr/local/bin/gadia-entrypoint
 
 USER node

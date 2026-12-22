@@ -1,0 +1,115 @@
+# Managed by Gadia: replaced at each update. Put your changes in
+# compose.override.yml, and the settings in gadia.env.
+name: gadia
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: 10m, max-file: "5" }
+
+x-app: &app
+  image: ${GADIA_IMAGE:?}
+  # "raw" keeps the "$" of a password as it is
+  env_file: [{ path: gadia.env, format: raw }]
+  environment: &environment
+    APP_URL: https://${GADIA_DOMAIN:?}
+    DB_HOST: db
+    DB_USER: gadia
+    DB_DATABASE: gadia
+    # Caddy, or the proxy of the server, on the private networks of Docker
+    TRUSTED_PROXIES: ${TRUSTED_PROXIES:-loopback,uniquelocal}
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges]
+  logging: *logging
+
+services:
+  db:
+    image: postgres:18-trixie@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
+    environment:
+      POSTGRES_USER: gadia
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?}
+      POSTGRES_DB: gadia
+    volumes: [db:/var/lib/postgresql]
+    networks: [back]
+    shm_size: 256m
+    read_only: true
+    tmpfs: [/tmp, /run/postgresql]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    security_opt: [no-new-privileges]
+    restart: unless-stopped
+    stop_grace_period: 60s
+    healthcheck:
+      # Over the network: the first start of a new database only opens a socket
+      test: [CMD, pg_isready, -q, -h, 127.0.0.1, -U, gadia]
+      interval: 10s
+      start_period: 60s
+      start_interval: 1s
+    logging: *logging
+
+  migrate:
+    <<: *app
+    command: [migrate]
+    # Unused by the migrations: a new volume receives its folders from the first
+    # container, and two at the same time (web and worker) would collide
+    volumes: [files:/data]
+    networks: [back]
+    depends_on:
+      db: { condition: service_healthy }
+
+  web:
+    <<: *app
+    command: [web]
+    volumes: [files:/data]
+    networks: [front, back]
+    restart: unless-stopped
+    stop_grace_period: 30s
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - >-
+          fetch("http://127.0.0.1:3333/api/health/live").then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+      start_interval: 1s
+
+  worker:
+    <<: *app
+    command: [worker]
+    volumes: [files:/data]
+    networks: [front, back]
+    restart: unless-stopped
+    # Alive for 5 seconds: a worker that crashes in a loop is never healthy
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - >-
+          const { readFileSync: read } = require("node:fs");
+          const start = read("/proc/1/stat", "utf8").split(") ")[1].split(" ")[19] / 100;
+          process.exit(read("/proc/uptime", "utf8").split(" ")[0] - start >= 5 ? 0 : 1)
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+      start_interval: 1s
+    # Time to finish a job. A job cut short is run again.
+    stop_grace_period: 60s
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+networks:
+  # IPv6 keeps the address of the visitors who use it
+  front:
+    enable_ipv6: ${GADIA_IPV6:-true}
+  back:
+
+volumes:
+  db:
+  files:

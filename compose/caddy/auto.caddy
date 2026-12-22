@@ -1,0 +1,11 @@
+# Certificate from Let's Encrypt, renewed automatically
+{
+	admin off
+	acme_ca {$GADIA_ACME_CA:https://acme-v02.api.letsencrypt.org/directory}
+}
+
+import common.caddy
+
+{$GADIA_DOMAIN} {
+	import gadia
+}

@@ -1,0 +1,36 @@
+# HTTPS by Caddy, with an automatic certificate ("auto") or yours ("files")
+services:
+  caddy:
+    image: caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    command: [caddy, run, --config, "/etc/caddy/${GADIA_HTTPS:?}.caddy", --adapter, caddyfile]
+    environment:
+      GADIA_DOMAIN: ${GADIA_DOMAIN:?}
+    ports:
+      - ${GADIA_HTTP_PORT:-80}:80
+      - ${GADIA_HTTPS_PORT:-443}:443
+      - ${GADIA_HTTPS_PORT:-443}:443/udp
+    volumes:
+      - ./caddy:/etc/caddy:ro
+      - ./certs:/certs:ro
+      - caddy:/data
+    networks: [front]
+    read_only: true
+    tmpfs: [/tmp, /config]
+    cap_drop: [ALL]
+    # The second one reads the private key whatever its owner
+    cap_add: [NET_BIND_SERVICE, DAC_READ_SEARCH]
+    security_opt: [no-new-privileges]
+    restart: unless-stopped
+    depends_on: [web]
+    healthcheck:
+      test: [CMD, nc, -z, 127.0.0.1, "443"]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      start_interval: 1s
+    logging:
+      driver: json-file
+      options: { max-size: 10m, max-file: "5" }
+
+volumes:
+  caddy:
