@@ -1,0 +1,11 @@
+# Certificate given by the school, in the "certs" folder
+{
+	admin off
+}
+
+import common.caddy
+
+{$GADIA_DOMAIN} {
+	tls /certs/cert.pem /certs/key.pem
+	import gadia
+}

@@ -1,0 +1,395 @@
+#!/usr/bin/env bash
+# Installs and runs Gadia on a server. Only needs Docker.
+set -euo pipefail
+
+GADIA_DIR=${GADIA_DIR:-/opt/gadia}
+PROJECT=${GADIA_PROJECT:-gadia}
+ENV_FILE=$GADIA_DIR/gadia.env
+MIN_DISK_KB=$((5 * 1024 * 1024))
+MIN_MEMORY=$((1900 * 1024 * 1024))
+DEFAULT_IMAGE=
+
+usage() {
+  cat <<'END'
+Utilisation : gadia <commande>
+
+  install   Installe Gadia, ou change le domaine et le HTTPS
+            --domain D                 adresse de Gadia, par exemple gadia.mon-lycee.fr
+            --https auto|files|proxy   certificat automatique, fourni, ou proxy existant
+            --cert F --key F           certificat complet et sa clé, avec --https files
+            --image I                  image à utiliser
+            --yes                      ne pose aucune question
+  start     Démarre Gadia
+  stop      Arrête Gadia, sans perdre de données
+  logs      Affiche les journaux : gadia logs [-f] [web|worker|db|caddy|migrate]
+END
+}
+
+say() { printf '%s\n' "$*"; }
+warn() { printf 'Attention : %s\n' "$*" >&2; }
+die() {
+  printf 'Erreur : %s\n' "$*" >&2
+  exit 1
+}
+misuse() {
+  printf 'Erreur : %s\n\n' "$*" >&2
+  usage >&2
+  exit 64
+}
+
+# setting <name>: value written in gadia.env
+setting() {
+  [ -f "$ENV_FILE" ] || return 0
+  sed -n "s/^$1=//p" "$ENV_FILE" | tail -1
+}
+
+# Compose only receives the variables it needs: it would interpret, and print,
+# the "$" of the other settings.
+compose() {
+  (
+    while IFS= read -r line; do
+      export "${line?}"
+    done < <(grep -E '^(GADIA_[A-Z0-9_]*|DB_PASSWORD)=' "$ENV_FILE")
+    overlay=https
+    [ "${GADIA_HTTPS:-}" != proxy ] || overlay=proxy
+    files=(-f "$GADIA_DIR/compose.yml" -f "$GADIA_DIR/compose.$overlay.yml")
+    if [ -f "$GADIA_DIR/compose.override.yml" ]; then files+=(-f "$GADIA_DIR/compose.override.yml"); fi
+    exec docker compose --progress quiet -p "$PROJECT" --project-directory "$GADIA_DIR" \
+      --env-file /dev/null "${files[@]}" "$@"
+  )
+}
+
+# at_least <version> <minimum>: compares "major.minor"
+at_least() {
+  local major=${1%%.*} rest=${1#*.} min_major=${2%%.*} min_minor=${2#*.}
+  local minor=${rest%%.*}
+  [ "$major" -gt "$min_major" ] || { [ "$major" -eq "$min_major" ] && [ "$minor" -ge "$min_minor" ]; }
+}
+
+check_docker() {
+  local version
+  command -v docker >/dev/null || die "Docker n'est pas installé. Voir https://docs.docker.com/engine/install/"
+  version=$(docker version --format '{{.Server.Version}}' 2>/dev/null) ||
+    die "Docker ne répond pas. Vérifiez qu'il est démarré, ou relancez la commande avec sudo."
+  at_least "$version" 27.0 ||
+    die "Docker $version est trop ancien, il faut la version 27 ou plus. Voir https://docs.docker.com/engine/install/"
+  version=$(docker compose version --short 2>/dev/null) ||
+    die "Docker Compose manque. Installez le paquet docker-compose-plugin."
+  version=${version#v}
+  at_least "$version" 2.30 ||
+    die "Docker Compose $version est trop ancien, il faut la version 2.30 ou plus."
+}
+
+check_installed() {
+  if [ -e "$ENV_FILE" ] && [ ! -r "$ENV_FILE" ]; then
+    die "$ENV_FILE n'est pas lisible. Relancez la commande avec sudo."
+  fi
+  [ -f "$ENV_FILE" ] || die "Gadia n'est pas installé dans $GADIA_DIR. Lancez d'abord : gadia install"
+}
+
+valid_domain() {
+  [ ${#1} -le 253 ] &&
+    [[ $1 =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])$ ]]
+}
+
+lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
+
+# ask <question> <default>: the answer is left in $answer
+ask() {
+  if [ -n "$2" ]; then printf '%s [%s] : ' "$1" "$2"; else printf '%s : ' "$1"; fi
+  IFS= read -r answer || die "aucune réponse reçue. Pour installer sans question, ajoutez --yes."
+  answer=${answer:-$2}
+}
+
+ask_domain() {
+  while :; do
+    ask "Domaine de Gadia, par exemple gadia.mon-lycee.fr" "$domain"
+    answer=$(lower "$answer")
+    if valid_domain "$answer"; then break; fi
+    say "Ce domaine n'est pas valide. Écrivez-le sans https:// ni /."
+  done
+  domain=$answer
+}
+
+ask_https() {
+  local current=1
+  case "$https" in files) current=2 ;; proxy) current=3 ;; esac
+  say "HTTPS :"
+  say "  1. Certificat automatique et gratuit (Let's Encrypt)"
+  say "  2. Certificat fourni par l'établissement"
+  say "  3. Un proxy de ce serveur s'en charge déjà"
+  while :; do
+    ask "Votre choix" "$current"
+    case "$answer" in
+      1) https=auto ;;
+      2) https=files ;;
+      3) https=proxy ;;
+      *) continue ;;
+    esac
+    break
+  done
+  if [ "$https" = files ] && { [ -z "$cert" ] || [ -z "$key" ]; }; then
+    ask "Fichier du certificat complet (PEM)" "$cert"
+    cert=$answer
+    ask "Fichier de la clé privée (PEM)" "$key"
+    key=$answer
+  fi
+}
+
+# The certificate and its key go through the standard input: never in the
+# arguments, and without changing the owner of the files.
+check_certificate() {
+  local file
+  for file in "$cert" "$key"; do
+    [ -f "$file" ] || die "fichier introuvable : ${file:-certificat ou clé non indiqué (--cert et --key)}"
+    [ -r "$file" ] || die "fichier non lisible : $file. Relancez la commande avec sudo."
+  done
+  { cat "$cert"; printf '\n%s\n' ---key---; cat "$key"; } |
+    docker run -i --rm --network none --entrypoint node "$image" -e '
+      const { X509Certificate, createPrivateKey } = require("node:crypto")
+      const [cert, key] = require("node:fs").readFileSync(0, "utf8").split("---key---")
+      const domain = process.argv[1]
+      const stop = (message) => { console.error("Erreur : " + message); process.exit(1) }
+      let certificate, privateKey
+      try { certificate = new X509Certificate(cert) } catch { stop("le certificat n\u2019est pas au format PEM.") }
+      try { privateKey = createPrivateKey(key) } catch { stop("la clé n\u2019est pas au format PEM, ou elle est protégée par un mot de passe.") }
+      if (!certificate.checkPrivateKey(privateKey)) stop("la clé ne correspond pas au certificat.")
+      if (!certificate.checkHost(domain)) stop(`le certificat ne couvre pas ${domain}. Il couvre : ${certificate.subjectAltName ?? certificate.subject}`)
+      const day = (date) => new Date(date).toLocaleDateString("fr-FR")
+      if (new Date(certificate.validTo) < new Date()) stop(`le certificat a expiré le ${day(certificate.validTo)}.`)
+      if (new Date(certificate.validFrom) > new Date()) stop(`le certificat ne sera valable que le ${day(certificate.validFrom)}.`)
+    ' "$domain" || exit 1
+}
+
+# Docker itself tries to open the port, so no other tool is needed
+check_port() {
+  local output
+  output=$(docker run --rm --network bridge -p "$1:9" --entrypoint true "$image" 2>&1) ||
+    case "$output" in
+      *"already allocated"* | *"already in use"* | *"ports are not available"*)
+        die "le port ${1##*:} est déjà utilisé par un autre programme. Arrêtez-le, ou choisissez le HTTPS par un proxy existant (--https proxy)."
+        ;;
+      *) die "le port ${1##*:} ne peut pas être ouvert : $output" ;;
+    esac
+}
+
+check_server() {
+  local free memory parent=$GADIA_DIR
+  while [ ! -d "$parent" ]; do parent=$(dirname "$parent"); done
+  [ -w "$parent" ] || die "$parent n'est pas modifiable. Relancez la commande avec sudo."
+  free=$(df -Pk "$parent" | awk 'NR == 2 { print $4 }')
+  [ "$free" -ge "$MIN_DISK_KB" ] || die "il reste $((free / 1024 / 1024)) Go sur le disque, il en faut au moins 5."
+  memory=$(docker info --format '{{.MemTotal}}')
+  [ "$memory" -ge "$MIN_MEMORY" ] || warn "ce serveur a moins de 2 Go de mémoire, Gadia risque d'être lent."
+
+  # Gadia already holds its own ports
+  [ -z "$(docker ps -q --filter "label=com.docker.compose.project=$PROJECT")" ] || return 0
+  if [ "$https" = proxy ]; then
+    check_port "127.0.0.1:$local_port"
+  else
+    check_port "$http_port"
+    check_port "$https_port"
+  fi
+}
+
+check_dns() {
+  docker run --rm --entrypoint node "$image" -e '
+    require("node:dns").lookup(process.argv[1], (error) => process.exit(error ? 1 : 0))
+  ' "$domain" 2>/dev/null ||
+    warn "$domain ne mène encore à aucun serveur. Ajoutez-le chez votre fournisseur de nom de domaine."
+}
+
+source_dir() {
+  local file=${BASH_SOURCE[0]} target
+  while [ -L "$file" ]; do
+    target=$(readlink "$file")
+    case "$target" in /*) file=$target ;; *) file=$(dirname "$file")/$target ;; esac
+  done
+  (cd "$(dirname "$file")/.." && pwd)
+}
+
+write_files() {
+  local source
+  source=$(source_dir)
+  mkdir -p "$GADIA_DIR/bin" "$GADIA_DIR/certs" "$GADIA_DIR/caddy"
+  # Absent when the installed command runs again: its files are in place
+  if [ -d "$source/compose" ]; then
+    cp "$source"/compose/*.yml "$GADIA_DIR/"
+    cp "$source"/compose/caddy/*.caddy "$GADIA_DIR/caddy/"
+    cp "$source/cli/gadia" "$GADIA_DIR/bin/gadia.new"
+    chmod 755 "$GADIA_DIR/bin/gadia.new"
+    mv "$GADIA_DIR/bin/gadia.new" "$GADIA_DIR/bin/gadia"
+  fi
+  if [ -n "$cert" ]; then
+    (
+      umask 077
+      cat "$cert" >"$GADIA_DIR/certs/cert.pem.new"
+      cat "$key" >"$GADIA_DIR/certs/key.pem.new"
+    )
+    mv "$GADIA_DIR/certs/cert.pem.new" "$GADIA_DIR/certs/cert.pem"
+    mv "$GADIA_DIR/certs/key.pem.new" "$GADIA_DIR/certs/key.pem"
+  fi
+}
+
+# Written in one go: an interruption leaves the former file, or none
+write_settings() (
+  umask 077
+  new=$ENV_FILE.new
+  trap 'rm -f "$new"' EXIT
+  managed='^(GADIA_IMAGE|GADIA_DOMAIN|GADIA_HTTPS|GADIA_IPV6|GADIA_HTTP_PORT|GADIA_HTTPS_PORT|GADIA_LOCAL_PORT)='
+  if [ -f "$ENV_FILE" ]; then
+    grep -Ev "$managed" "$ENV_FILE" >"$new"
+  else
+    {
+      say "# Réglages de Gadia. Ce fichier contient les secrets : gardez-le privé, et"
+      say "# conservez-en une copie en lieu sûr. Sans lui, les données sont perdues."
+      docker run --rm --network none "$image" keys
+    } >"$new"
+    [ "$(grep -Ec '^(APP_KEY|MFA_KEY_BASE64|JWT_PRIVATE_KEY_BASE64|JWT_PUBLIC_KEY_BASE64|DB_PASSWORD)=.' "$new")" -eq 5 ] ||
+      die "les secrets n'ont pas pu être créés avec l'image $image."
+  fi
+  ipv6=true
+  if [ -d /proc/net ] && [ ! -s /proc/net/if_inet6 ]; then ipv6=false; fi
+  cat >>"$new" <<END
+GADIA_IMAGE=$image
+GADIA_DOMAIN=$domain
+GADIA_HTTPS=$https
+GADIA_IPV6=$ipv6
+GADIA_HTTP_PORT=$http_port
+GADIA_HTTPS_PORT=$https_port
+GADIA_LOCAL_PORT=$local_port
+END
+  mv "$new" "$ENV_FILE"
+)
+
+is_ready() {
+  compose exec -T web node -e '
+    fetch("http://127.0.0.1:3333/api/health/ready").then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))
+  ' >/dev/null 2>&1
+}
+
+start() {
+  local deadline=$((SECONDS + 120))
+  if ! compose up -d --wait --wait-timeout 120 --remove-orphans; then
+    compose logs --tail 20 --no-log-prefix migrate web >&2 || true
+    die "Gadia n'a pas démarré. Les derniers messages sont ci-dessus."
+  fi
+  until is_ready; do
+    [ $SECONDS -lt $deadline ] || {
+      compose logs --tail 20 --no-log-prefix web >&2 || true
+      die "Gadia a démarré, mais un service ne répond pas. Les derniers messages sont ci-dessus."
+    }
+    sleep 1
+  done
+}
+
+link_command() {
+  [ "$GADIA_DIR" = /opt/gadia ] || return 0
+  ln -sf "$GADIA_DIR/bin/gadia" /usr/local/bin/gadia ||
+    warn "la commande n'a pas pu être ajoutée dans /usr/local/bin. Utilisez $GADIA_DIR/bin/gadia"
+}
+
+install() {
+  local yes='' answer=''
+  if [ -e "$ENV_FILE" ] && [ ! -r "$ENV_FILE" ]; then
+    die "$ENV_FILE n'est pas lisible. Relancez la commande avec sudo."
+  fi
+  image=$(setting GADIA_IMAGE)
+  domain=$(setting GADIA_DOMAIN)
+  https=$(setting GADIA_HTTPS)
+  http_port=${GADIA_HTTP_PORT:-$(setting GADIA_HTTP_PORT)}
+  https_port=${GADIA_HTTPS_PORT:-$(setting GADIA_HTTPS_PORT)}
+  local_port=${GADIA_LOCAL_PORT:-$(setting GADIA_LOCAL_PORT)}
+  http_port=${http_port:-80} https_port=${https_port:-443} local_port=${local_port:-3333}
+  cert='' key=''
+
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --yes) yes=1 && shift && continue ;;
+      --domain | --https | --cert | --key | --image) [ $# -ge 2 ] || misuse "il manque une valeur après $1" ;;
+      *) misuse "option inconnue : $1" ;;
+    esac
+    case "$1" in
+      --domain) domain=$(lower "$2") ;;
+      --https) https=$2 ;;
+      --cert) cert=$2 ;;
+      --key) key=$2 ;;
+      --image) image=$2 ;;
+    esac
+    shift 2
+  done
+  image=${image:-$DEFAULT_IMAGE}
+
+  check_docker
+  [ -n "$image" ] || die "indiquez l'image à utiliser avec --image."
+  docker image inspect "$image" >/dev/null 2>&1 || docker pull -q "$image" >/dev/null 2>&1 ||
+    die "l'image $image est introuvable."
+  if [ ! -f "$ENV_FILE" ] && docker volume inspect "${PROJECT}_db" >/dev/null 2>&1; then
+    die "une base de données de Gadia existe, mais $ENV_FILE a disparu. Remettez ce fichier en place : de nouveaux secrets rendraient les données illisibles."
+  fi
+
+  if [ -z "$yes" ]; then
+    ask_domain
+    ask_https
+  fi
+  https=${https:-auto}
+  [ -n "$domain" ] || die "indiquez le domaine avec --domain."
+  valid_domain "$domain" || die "le domaine n'est pas valide : $domain. Écrivez-le sans https:// ni /."
+  case "$https" in auto | files | proxy) ;; *) die "--https accepte auto, files ou proxy." ;; esac
+  if [ "$https" = files ]; then
+    if [ -z "$cert$key" ] && [ -f "$GADIA_DIR/certs/cert.pem" ]; then
+      cert=$GADIA_DIR/certs/cert.pem key=$GADIA_DIR/certs/key.pem
+      check_certificate
+      cert='' key=''
+    else
+      check_certificate
+    fi
+  else
+    cert='' key=''
+  fi
+  check_server
+  check_dns
+
+  say "Installation dans ${GADIA_DIR}…"
+  write_files
+  write_settings
+  start
+  link_command
+  say "Gadia fonctionne : https://$domain"
+  if [ "$https" = proxy ]; then
+    say "Votre proxy doit envoyer les requêtes vers http://127.0.0.1:$local_port et remplacer l'en-tête X-Forwarded-For par l'adresse du visiteur."
+  fi
+  say "Conservez une copie de $ENV_FILE en lieu sûr : sans ce fichier, les données sont perdues."
+}
+
+logs() {
+  local options=(--tail 200) service=''
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -f) options+=(-f) ;;
+      web | worker | db | caddy | migrate) service=$1 ;;
+      *) misuse "service inconnu : $1" ;;
+    esac
+    shift
+  done
+  # shellcheck disable=SC2086 # nothing when no service is given
+  compose logs "${options[@]}" $service
+}
+
+command=${1:-}
+[ $# -eq 0 ] || shift
+case "$command" in
+  install) install "$@" ;;
+  start | stop | logs)
+    check_docker
+    check_installed
+    case "$command" in
+      start) start && say "Gadia fonctionne : https://$(setting GADIA_DOMAIN)" ;;
+      stop) compose stop && say "Gadia est arrêté. Les données sont conservées." ;;
+      logs) logs "$@" ;;
+    esac
+    ;;
+  help | -h | --help) usage ;;
+  '') usage >&2 && exit 64 ;;
+  *) misuse "commande inconnue : $command" ;;
+esac
