@@ -51,6 +51,9 @@ services:
   migrate:
     <<: *app
     command: [migrate]
+    # Unused by the migrations: a new volume receives its folders from the first
+    # container, and two at the same time (web and worker) would collide
+    volumes: [files:/data]
     networks: [back]
     depends_on:
       db: { condition: service_healthy }
