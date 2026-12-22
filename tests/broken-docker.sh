@@ -1,12 +1,13 @@
 # shellcheck shell=bash disable=SC2154
-# Shared by the tests of failures, after common.sh: a "docker" that breaks the
-# command at a chosen point.
+# Shared by the tests of failures, after common.sh: "docker" and "mv" that break
+# the command at a chosen point.
 
-# At the first call to Docker that contains $AT: DO=kill the command,
+# At the first call that contains $AT: DO=kill the command,
 # DO=full (the disk of the settings), DO=fail this call
-docker_path=$(command -v docker)
 mkdir "$work/bin"
-cat >"$work/bin/docker" <<END
+for tool in docker mv; do
+  path=$(command -v "$tool")
+  cat >"$work/bin/$tool" <<END
 #!/usr/bin/env bash
 if [ -n "\${AT:-}" ] && [ ! -e "$work/reached" ] && [[ "\$*" == *\$AT* ]]; then
   touch "$work/reached"
@@ -16,9 +17,10 @@ if [ -n "\${AT:-}" ] && [ ! -e "$work/reached" ] && [[ "\$*" == *\$AT* ]]; then
     fail) exit 1 ;;
   esac
 fi
-exec "$docker_path" "\$@"
+exec "$path" "\$@"
 END
-chmod +x "$work/bin/docker"
+  chmod +x "$work/bin/$tool"
+done
 gadia() { PATH="$work/bin:$PATH" "$root/cli/gadia" "$@" >"$work/out" 2>&1; }
 
 # broken <kill|full|fail> <pattern> <arguments...>
