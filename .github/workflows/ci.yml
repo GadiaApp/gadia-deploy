@@ -19,7 +19,17 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
-      - run: shellcheck image/entrypoint.sh scripts/build.sh tests/build.sh tests/image.sh
+      - run: shellcheck image/entrypoint.sh scripts/build.sh cli/gadia tests/*.sh
       - run: tests/build.sh
       - run: scripts/build.sh
       - run: tests/image.sh
+      - run: tests/compose.sh
+        env:
+          RESTART_DOCKER: 1
+      - run: tests/install.sh
+      - run: tests/doctor.sh
+      - name: Install as on a real server
+        run: |
+          sudo cli/gadia install --yes --image gadia:dev --domain gadia.example.com --https proxy
+          sudo gadia status
+          curl -fsS http://127.0.0.1:3333/api/health/ready

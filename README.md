@@ -2,7 +2,43 @@
 
 Image officielle, Docker Compose, Helm et outils d'exploitation de Gadia.
 
-Seule l'image existe pour l'instant. Elle n'est pas encore publiée.
+L'image n'est pas encore publiée : il faut la construire (voir plus bas). La sauvegarde et la mise à jour ne sont pas encore disponibles.
+
+**Ne pas y mettre de vraies données pour l'instant.**
+
+## Installer sur un serveur
+
+Il faut Debian ou Ubuntu, Docker 28 et Compose 2.30 ou plus ([dépôt officiel de Docker](https://docs.docker.com/engine/install/)), 2 Go de mémoire et 5 Go de disque.
+
+```bash
+sudo cli/gadia install --image gadia:dev
+```
+
+La commande demande le domaine et le type de HTTPS :
+
+| Choix | Quand |
+|---|---|
+| Automatique | Le domaine mène à ce serveur, et ses ports 80 et 443 sont ouverts sur Internet |
+| Certificat fourni | L'établissement a son propre certificat |
+| Proxy existant | Un autre logiciel du serveur s'occupe déjà du HTTPS |
+
+Ensuite :
+
+| Commande | Effet |
+|---|---|
+| `gadia status` | Version, adresse et état des services |
+| `gadia doctor` | Cherche les problèmes et propose une correction |
+| `gadia logs web` | Journaux d'un service |
+| `gadia stop`, `gadia start` | Arrête et démarre, sans perdre de données |
+| `gadia install` | Change le domaine, le HTTPS ou le certificat |
+
+Tout se trouve dans `/opt/gadia` :
+
+- `gadia.env` : les réglages et les secrets. **En garder une copie en lieu sûr** : sans ce fichier, les données sont perdues. Après une modification, lancer `gadia start`.
+- `compose.override.yml` : à créer pour adapter Compose. Gadia ne le modifie jamais.
+- Les autres fichiers sont remplacés par Gadia : ne pas les modifier.
+
+Avec un proxy existant, celui-ci doit envoyer les requêtes vers `http://127.0.0.1:3333` et **remplacer** l'en-tête `X-Forwarded-For` par l'adresse du visiteur. S'il se contente de la compléter, un visiteur peut cacher son adresse.
 
 ## L'image
 
@@ -54,6 +90,9 @@ scripts/build.sh           # depuis les commits de versions.json
 scripts/build.sh --local   # depuis ../gadia-api et ../gadia
 tests/image.sh             # essaie l'image gadia:dev
 tests/build.sh             # vérifie ce qui est envoyé à Docker
+tests/compose.sh           # essaie Compose et chaque type de HTTPS
+tests/install.sh           # essaie l'installation
+tests/doctor.sh            # essaie le diagnostic
 ```
 
 `versions.json` fixe la version de Gadia et les commits exacts qui la composent.

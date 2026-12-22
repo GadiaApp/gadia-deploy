@@ -22,6 +22,8 @@ dc() {
 
 finish() {
   if [ ${#files[@]} -gt 0 ]; then dc down -v --remove-orphans >/dev/null 2>&1 || true; fi
+  # Not removed by "down" when the last mode has no Caddy
+  docker volume ls -q --filter "label=com.docker.compose.project=$project" | xargs docker volume rm >/dev/null 2>&1 || true
   rm -rf "$work"
 }
 trap finish EXIT

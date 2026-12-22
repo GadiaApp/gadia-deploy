@@ -21,6 +21,8 @@ Utilisation : gadia <commande>
             --yes                      ne pose aucune question
   start     Démarre Gadia
   stop      Arrête Gadia, sans perdre de données
+  status    Affiche la version et l'état des services
+  doctor    Cherche les problèmes et propose une correction
   logs      Affiche les journaux : gadia logs [-f] [web|worker|db|caddy|migrate]
 END
 }
@@ -71,8 +73,9 @@ check_docker() {
   command -v docker >/dev/null || die "Docker n'est pas installé. Voir https://docs.docker.com/engine/install/"
   version=$(docker version --format '{{.Server.Version}}' 2>/dev/null) ||
     die "Docker ne répond pas. Vérifiez qu'il est démarré, ou relancez la commande avec sudo."
-  at_least "$version" 27.0 ||
-    die "Docker $version est trop ancien, il faut la version 27 ou plus. Voir https://docs.docker.com/engine/install/"
+  # Before 28, a port opened on 127.0.0.1 could be reached from the local network
+  at_least "$version" 28.0 ||
+    die "Docker $version est trop ancien, il faut la version 28 ou plus. Voir https://docs.docker.com/engine/install/"
   version=$(docker compose version --short 2>/dev/null) ||
     die "Docker Compose manque. Installez le paquet docker-compose-plugin."
   version=${version#v}
@@ -274,11 +277,27 @@ start() {
     compose logs --tail 20 --no-log-prefix migrate web >&2 || true
     die "Gadia n'a pas démarré. Les derniers messages sont ci-dessus."
   fi
+  # Caddy only reads the certificate when it starts
+  if [ -n "${cert:-}" ]; then compose restart caddy; fi
   until is_ready; do
     [ $SECONDS -lt $deadline ] || {
       compose logs --tail 20 --no-log-prefix web >&2 || true
       die "Gadia a démarré, mais un service ne répond pas. Les derniers messages sont ci-dessus."
     }
+    sleep 1
+  done
+  wait_https
+}
+
+wait_https() {
+  local deadline=$((SECONDS + 60)) name
+  [ "$(setting GADIA_HTTPS)" != proxy ] || return 0
+  name=$(setting GADIA_DOMAIN)
+  until certificate_days "$name" >/dev/null; do
+    if [ $SECONDS -ge $deadline ]; then
+      warn "le certificat de $name n'est pas encore en place. Pour trouver la cause : gadia doctor"
+      return 0
+    fi
     sleep 1
   done
 }
@@ -376,17 +395,173 @@ logs() {
   compose logs "${options[@]}" $service
 }
 
+services() {
+  echo db web worker
+  [ "$(setting GADIA_HTTPS)" = proxy ] || echo caddy
+}
+
+# state <service>: running, or what Docker says of it
+state() {
+  local found
+  found=$(compose ps -a --format '{{.State}} {{.Health}}' "$1" 2>/dev/null | head -1)
+  case "$found" in
+    "running unhealthy") echo "ne répond pas" ;;
+    "running starting") echo "démarre" ;;
+    running*) echo "en marche" ;;
+    restarting*) echo "redémarre sans cesse" ;;
+    '') echo "absent" ;;
+    *) echo "arrêté" ;;
+  esac
+}
+
+status() {
+  local service state code=0
+  say "Version : $(docker image inspect "$(setting GADIA_IMAGE)" --format '{{index .Config.Labels "org.opencontainers.image.version"}}' 2>/dev/null || echo inconnue)"
+  say "Adresse : https://$(setting GADIA_DOMAIN)"
+  say
+  for service in $(services); do
+    state=$(state "$service")
+    [ "$state" = "en marche" ] || code=1
+    printf '  %-8s %s\n' "$service" "$state"
+  done
+  if [ $code = 0 ] && ! is_ready; then code=1; fi
+  if [ $code != 0 ]; then
+    say
+    say "Un service ne fonctionne pas. Pour trouver la cause : gadia doctor"
+  fi
+  return $code
+}
+
+# report <OK|Attention|Problème> <subject> <details> [correction]
+problems=0
+report() {
+  # Padded by hand: printf counts the bytes of an accent
+  local mark=$1
+  case "$mark" in OK) mark="OK       " ;; Problème) mark="Problème " && problems=1 ;; esac
+  printf '%s  %s : %s\n' "$mark" "$2" "$3"
+  if [ -n "${4:-}" ]; then printf '           → %s\n' "$4"; fi
+}
+
+# Prints "days left", or nothing without a certificate
+certificate_days() {
+  compose exec -T web node -e '
+    const socket = require("node:tls").connect({ host: "caddy", port: 443, servername: process.argv[1], rejectUnauthorized: false, timeout: 5000 }, () => {
+      console.log(Math.floor((new Date(socket.getPeerCertificate().valid_to) - Date.now()) / 86400000))
+      socket.end()
+    })
+    for (const event of ["error", "timeout"]) socket.on(event, () => process.exit(1))
+  ' "$1" 2>/dev/null
+}
+
+doctor() {
+  local free memory service state stopped='' health days mode
+  domain=$(setting GADIA_DOMAIN) image=$(setting GADIA_IMAGE) https=$(setting GADIA_HTTPS)
+  report OK Docker "$(docker version --format '{{.Server.Version}}'), Compose $(docker compose version --short)"
+
+  free=$(df -Pk "$GADIA_DIR" | awk 'NR == 2 { print int($4 / 1024 / 1024) }')
+  if [ "$free" -ge 5 ]; then
+    report OK Disque "$free Go libres"
+  elif [ "$free" -ge 1 ]; then
+    report Attention Disque "il reste $free Go" "Libérez de la place, ou agrandissez le disque."
+  else
+    report Problème Disque "il reste moins de 1 Go" "Libérez de la place, ou agrandissez le disque."
+  fi
+
+  memory=$(docker info --format '{{.MemTotal}}')
+  if [ "$memory" -ge "$MIN_MEMORY" ]; then
+    report OK Mémoire "$((memory / 1024 / 1024)) Mo"
+  else
+    report Attention Mémoire "$((memory / 1024 / 1024)) Mo, il est conseillé d'en avoir 2 048" "Ajoutez de la mémoire au serveur."
+  fi
+
+  mode=$(stat -c %a "$ENV_FILE" 2>/dev/null || stat -f %Lp "$ENV_FILE")
+  case "$mode" in
+    600 | 400) report OK Réglages "$ENV_FILE est privé" ;;
+    *) report Problème Réglages "$ENV_FILE contient les secrets et peut être lu par d'autres (droits $mode)" "chmod 600 $ENV_FILE" ;;
+  esac
+
+  for service in $(services); do
+    state=$(state "$service")
+    [ "$state" = "en marche" ] || stopped="$stopped, $service $state"
+  done
+  if [ -z "$stopped" ]; then
+    report OK Services "tous en marche"
+  else
+    report Problème Services "${stopped#, }" "Lancez : gadia start. Si le problème revient : gadia logs"
+  fi
+
+  # Asked even when the answer is 503: it says which part is missing
+  health=$(compose exec -T web node -e '
+    fetch("http://127.0.0.1:3333/api/health/ready").then((r) => r.json()).then(({ data }) =>
+      console.log(data.database, data.schema, data.storage))
+  ' 2>/dev/null) || health=''
+  if [ -z "$health" ]; then
+    report Problème Application "ne répond pas" "Lancez : gadia logs web"
+  else
+    case "$health" in
+      ok*) report OK "Base de données" "répond" ;;
+      *) report Problème "Base de données" "ne répond pas" "Lancez : gadia start, puis gadia logs db" ;;
+    esac
+    case "$health" in
+      *" current "*) report OK "Schéma de la base" "à jour" ;;
+      *" behind "*) report Problème "Schéma de la base" "plus ancien que Gadia" "Lancez : gadia start" ;;
+      *" ahead "*) report Problème "Schéma de la base" "plus récent que Gadia" "Remettez la version de Gadia utilisée avant." ;;
+    esac
+    case "$health" in
+      *" ok") report OK Stockage "utilisable" ;;
+      *) report Problème Stockage "inutilisable" "La cause est dans : gadia logs web" ;;
+    esac
+  fi
+
+  if docker run --rm --entrypoint node "$image" -e '
+    require("node:dns").lookup(process.argv[1], (error) => process.exit(error ? 1 : 0))' "$domain" 2>/dev/null; then
+    report OK DNS "$domain est connu"
+  else
+    report Attention DNS "$domain ne mène à aucun serveur" "Ajoutez-le chez votre fournisseur de nom de domaine, avec l'adresse de ce serveur."
+  fi
+
+  if [ "$https" = proxy ]; then
+    report OK Certificat "géré par votre proxy, non vérifié"
+  else
+    days=$(certificate_days "$domain") || days=''
+    if [ -z "$days" ]; then
+      if [ "$https" = auto ]; then
+        report Problème Certificat "absent" "Le domaine doit mener à ce serveur, et les ports 80 et 443 être ouverts sur Internet. Détails : gadia logs caddy"
+      else
+        report Problème Certificat "absent" "Lancez : gadia start. Détails : gadia logs caddy"
+      fi
+    elif [ "$days" -lt 0 ]; then
+      report Problème Certificat "expiré" "$(renewal)"
+    elif [ "$days" -lt 14 ]; then
+      report Attention Certificat "expire dans $days jours" "$(renewal)"
+    else
+      report OK Certificat "valable encore $days jours"
+    fi
+  fi
+  return $problems
+}
+
+renewal() {
+  if [ "$https" = auto ]; then
+    say "Le renouvellement automatique échoue. La cause est dans : gadia logs caddy"
+  else
+    say "Lancez : gadia install --https files --cert <certificat> --key <clé>"
+  fi
+}
+
 command=${1:-}
 [ $# -eq 0 ] || shift
 case "$command" in
   install) install "$@" ;;
-  start | stop | logs)
+  start | stop | logs | status | doctor)
     check_docker
     check_installed
     case "$command" in
       start) start && say "Gadia fonctionne : https://$(setting GADIA_DOMAIN)" ;;
       stop) compose stop && say "Gadia est arrêté. Les données sont conservées." ;;
       logs) logs "$@" ;;
+      status) status ;;
+      doctor) doctor ;;
     esac
     ;;
   help | -h | --help) usage ;;
