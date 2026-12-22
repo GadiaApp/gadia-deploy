@@ -1,0 +1,59 @@
+# syntax=docker/dockerfile:1
+# Built by scripts/build.sh, which gives the "api" and "frontend" sources.
+
+FROM oven/bun:1.4.5@sha256:3aa040e5445efa09d75bb428a64ba50db13e2b3ac9b6b0c7f145615f62b2ee18 AS bun
+
+FROM node:24-trixie-slim@sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e3079865fbd991101784c896fe6 AS node
+
+FROM node AS builder
+COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
+WORKDIR /src
+
+FROM builder AS frontend
+COPY --from=frontend-source package.json bun.lock ./
+RUN bun install --frozen-lockfile
+COPY --from=frontend-source . .
+RUN bun run build
+
+FROM builder AS api
+COPY --from=api-source package.json bun.lock ./
+RUN bun install --frozen-lockfile
+COPY --from=api-source . .
+RUN bun run build
+
+FROM builder AS dependencies
+COPY --from=api-source package.json bun.lock ./
+RUN bun install --frozen-lockfile --production
+
+FROM node
+ARG APP_VERSION
+LABEL org.opencontainers.image.title="Gadia" \
+  org.opencontainers.image.version="$APP_VERSION" \
+  org.opencontainers.image.source="https://github.com/GadiaApp/gadia-deploy" \
+  org.opencontainers.image.licenses="AGPL-3.0-only"
+ENV NODE_ENV=production \
+  HOST=0.0.0.0 \
+  PORT=3333 \
+  TZ=Europe/Paris \
+  LOG_LEVEL=info \
+  DB_PORT=5432 \
+  LIMITER_STORE=database \
+  STORAGE_DISK=local \
+  STORAGE_PATH=/data/files \
+  APP_VERSION=$APP_VERSION
+
+# A new volume takes the owner of this folder
+RUN install -d -o node -g node /data /data/files
+WORKDIR /app
+COPY --from=dependencies /src/node_modules ./node_modules
+COPY --from=api /src/build ./
+COPY --from=api-source LICENSE ./
+COPY --from=frontend /src/dist/gadia/browser ./public
+COPY --from=frontend /src/dist/gadia/3rdpartylicenses.txt ./public/licenses.txt
+COPY --chmod=755 entrypoint.sh /usr/local/bin/gadia-entrypoint
+
+USER node
+VOLUME /data
+EXPOSE 3333
+ENTRYPOINT ["gadia-entrypoint"]
+CMD ["web"]

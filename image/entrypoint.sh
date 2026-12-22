@@ -1,0 +1,15 @@
+#!/bin/sh
+# "exec" gives the place of this script to Node, which then receives the
+# stop signal and can finish its work.
+set -eu
+cd /app
+
+case "${1:-}" in
+  web) exec node bin/server.js ;;
+  worker) exec node ace.js worker ;;
+  migrate) exec node ace.js migration:run --force ;;
+  *)
+    echo "Usage: docker run <options> gadia web | worker | migrate" >&2
+    exit 64
+    ;;
+esac
