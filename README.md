@@ -2,7 +2,7 @@
 
 Image officielle, Docker Compose, Helm et outils d'exploitation de Gadia.
 
-L'image n'est pas encore publiée : il faut la construire (voir plus bas). La mise à jour n'est pas encore disponible.
+L'image n'est pas encore publiée : il faut la construire (voir plus bas).
 
 **Ne pas y mettre de vraies données pour l'instant.**
 
@@ -31,6 +31,7 @@ Ensuite :
 | `gadia logs web` | Journaux d'un service |
 | `gadia stop`, `gadia start` | Arrête et démarre, sans perdre de données |
 | `gadia install` | Change le domaine, le HTTPS ou le certificat |
+| `gadia update` | Installe une version plus récente |
 | `gadia backup` | Sauvegarde tout de suite, sans arrêter Gadia |
 | `gadia restore` | Remet en place une sauvegarde |
 
@@ -66,6 +67,23 @@ Ensuite, Gadia se sauvegarde chaque nuit, vers 3 heures. Chaque sauvegarde est c
 - **Fichiers dans S3** (`STORAGE_DISK=s3`) : seule la base est sauvegardée. Les fichiers doivent être protégés par le service S3. Un serveur d'essai est refusé, car il pourrait effacer ces fichiers.
 - **RGPD** : une donnée effacée dans Gadia reste jusqu'à 12 mois dans les sauvegardes. L'indiquer dans le registre des traitements.
 - En auto-hébergement, vérifier les sauvegardes relève de l'établissement. Essayer une restauration sur un autre serveur une fois par an.
+
+## Mettre à jour
+
+```bash
+sudo gadia update
+```
+
+Gadia télécharge la nouvelle version et fait une sauvegarde sans s'arrêter. La coupure, d'une dizaine de secondes sur une petite base, sert à copier la base, l'adapter et redémarrer. Les visiteurs voient une page d'attente.
+
+**Si la nouvelle version ne fonctionne pas, l'ancienne revient seule, avec ses données.** Après une coupure de courant, `gadia start` termine la mise à jour ou l'annule ; `gadia update --cancel` revient à l'ancienne version.
+
+- Il faut assez de place libre pour une copie de la base, plus 1 Go.
+- Certaines versions sont des étapes obligatoires : Gadia les installe l'une après l'autre.
+- Pour revenir plus tard à une version plus ancienne, reprendre une sauvegarde faite avec elle : `gadia restore`.
+- `--image` choisit une image précise. Tant qu'aucune version n'est publiée, cette option est nécessaire.
+- `gadia status` et `gadia doctor` cherchent la dernière version sur GitHub, sans rien envoyer sur l'établissement. Pour l'éviter, ajouter `GADIA_UPDATE_CHECK=off` dans `gadia.env`.
+- Avec un proxy existant, c'est lui qui répond pendant la coupure : y prévoir une page pour l'erreur 502.
 
 ## Restaurer
 
@@ -142,6 +160,9 @@ tests/destinations.sh      # essaie S3, SFTP et la clé de récupération
 tests/restore.sh           # essaie la restauration
 tests/restore-failures.sh  # essaie les restaurations interrompues
 tests/restore-recovery.sh  # essaie les pannes pendant l'échange des données
+tests/update.sh            # essaie la mise à jour
+tests/update-failures.sh   # essaie les mises à jour qui échouent
+tests/versions.sh          # essaie la recherche de versions
 ```
 
 `versions.json` fixe la version de Gadia et les commits exacts qui la composent.

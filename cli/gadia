@@ -42,7 +42,7 @@ Utilisation : gadia <commande>
   doctor    Cherche les problèmes et propose une correction
   update    Installe une version plus récente. Si elle ne fonctionne pas, l'ancienne
             revient avec ses données
-            --image I                  image de cette version
+            --image I                  image de cette version, sinon la dernière publiée
             --skip-backup              ne fait pas de sauvegarde avant
             --cancel                   revient à l'ancienne version après une interruption
             --yes                      ne pose aucune question
@@ -592,8 +592,10 @@ state() {
 }
 
 status() {
-  local service state code=0 alert advice
+  local service state code=0 alert advice latest next next_image
   say "Version : $(version_of "$(setting GADIA_IMAGE)" || echo inconnue)"
+  check_version
+  if [ -n "$latest" ]; then say "Version disponible : $latest (pour l'installer : gadia update)"; fi
   say "Adresse : https://$(setting GADIA_DOMAIN)"
   say "Sauvegarde : $(backup_summary)"
   find_alert
@@ -639,7 +641,7 @@ certificate() {
 }
 
 doctor() {
-  local free memory service state stopped='' health found days covers chain mode message
+  local free memory service state stopped='' health found days covers chain mode message latest next next_image
   domain=$(setting GADIA_DOMAIN) image=$(setting GADIA_IMAGE) https=$(setting GADIA_HTTPS)
   report OK Docker "$(docker version --format '{{.Server.Version}}'), Compose $(docker compose version --short)"
 
@@ -712,6 +714,11 @@ doctor() {
     report OK DNS "$domain est connu"
   else
     report Attention DNS "$domain ne mène à aucun serveur" "Ajoutez-le chez votre fournisseur de nom de domaine, avec l'adresse de ce serveur."
+  fi
+
+  check_version
+  if [ -n "$latest" ]; then
+    report Attention Version "la version $latest est disponible" "Lancez : gadia update"
   fi
 
   report_backups

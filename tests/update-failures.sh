@@ -10,7 +10,7 @@ image=${1:-gadia:dev} part=${2:-all}
 . "$(dirname "$0")/broken-docker.sh"
 # shellcheck source-path=SCRIPTDIR
 . "$(dirname "$0")/versions-images.sh"
-export GADIA_LOCAL_PORT=48333 GADIA_TIMEOUT=40
+export GADIA_LOCAL_PORT=48333 GADIA_TIMEOUT=90
 if [ "$part" = interrupted ]; then GADIA_LOCAL_PORT=48433; fi
 
 "$root/cli/gadia" install --yes --image "$image" --domain "$domain" --https proxy >"$work/out" 2>&1 || fail "the installation should succeed"

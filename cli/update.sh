@@ -33,6 +33,44 @@ COMPARE_VERSIONS='
   }
 '
 
+# find_version: reads the list of versions. Leaves in $latest the most recent
+# one, empty when there is nothing newer, and in $next and $next_image the one
+# to install now: a mandatory version may come before. The request only holds
+# what any download does. Fails when the list cannot be used.
+UPDATE_URL=https://github.com/GadiaApp/gadia-deploy/releases/latest/download/versions.json
+find_version() {
+  local url found image
+  latest='' next='' next_image=''
+  image=$(setting GADIA_IMAGE) url=$(setting GADIA_UPDATE_URL)
+  # A list never makes a command wait for the download of an image
+  docker image inspect "$image" >/dev/null 2>&1 || return 1
+  found=$(docker run --rm --label "$TOOL_LABEL" --log-driver none --read-only --cap-drop ALL --entrypoint node "$image" -e "$COMPARE_VERSIONS"'
+    const [url, current] = process.argv.slice(1)
+    const stable = (version) => typeof version === "string" && /^\d{1,9}\.\d{1,9}\.\d{1,9}$/.test(version)
+    const image = /^[a-z0-9][a-z0-9.:\/_-]*@sha256:[0-9a-f]{64}$/
+    const read = async () => {
+      const response = await fetch(url, { signal: AbortSignal.timeout(3000) })
+      const { format, versions } = await response.json()
+      if (!response.ok || format !== 1 || !Array.isArray(versions) || !parse(current)) throw new Error()
+      const known = versions.filter(({ version }) => !/^\d+\.\d+\.\d+-[0-9A-Za-z.-]+$/.test(version))
+      if (!known.every((entry) => stable(entry.version) && stable(entry.from) && image.test(entry.image))) throw new Error()
+      const newer = known.filter(({ version }) => compare(version, current) > 0).sort((a, b) => compare(b.version, a.version))
+      if (newer.length === 0) return
+      const next = newer.find(({ from }) => compare(current, from) >= 0)
+      console.log(newer[0].version, next?.version ?? "", next?.image ?? "")
+    }
+    read().then(() => process.exit(0), () => process.exit(1))
+  ' "${url:-$UPDATE_URL}" "$(version_of "$image")" 2>/dev/null) || return 1
+  read -r latest next next_image <<<"$found" || true
+}
+
+# Leaves $latest empty when the search is disabled, or fails
+check_version() {
+  latest=''
+  [ "$(setting GADIA_UPDATE_CHECK)" != off ] || return 0
+  find_version || latest=''
+}
+
 # extract_program <image> <folder>: without running anything of this image
 extract_program() {
   local container code=0
@@ -107,7 +145,7 @@ confirm_update() {
 }
 
 update() {
-  local yes='' cancel='' skip_backup='' given='' current version='' storage size restic
+  local yes='' cancel='' skip_backup='' given='' current version='' latest='' next='' next_image='' storage size restic
   image='' domain='' https='' cert='' key='' http_port='' https_port='' local_port='' restart_caddy=''
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -134,11 +172,23 @@ update() {
   kind=update origin='' adopt='' override=''
   on_exit abandon_update
 
-  [ -n "$given" ] || die "indiquez la version à installer avec --image."
   find_image "$(setting GADIA_IMAGE)"
-  find_image "$given"
-  current=$(version_of "$(setting GADIA_IMAGE)") version=$(version_of "$given")
-  if [ "$current" = "$version" ]; then
+  current=$(version_of "$(setting GADIA_IMAGE)")
+  if [ -z "$given" ]; then
+    find_version || die "la liste des versions est introuvable ou inutilisable. Vérifiez la connexion à Internet du serveur, puis relancez."
+    if [ -n "$latest" ] && [ -z "$next" ]; then
+      die "la version $current ne peut pas passer directement à la version $latest. Suivez les instructions de cette version."
+    fi
+    given=$next_image version=$next
+  fi
+  if [ -n "$given" ]; then
+    say "Téléchargement de la nouvelle version…"
+    find_image "$given"
+    [ -z "$version" ] || [ "$version" = "$(version_of "$given")" ] ||
+      die "l'image téléchargée ne correspond pas à la version $version annoncée. Rien n'a changé."
+    version=$(version_of "$given")
+  fi
+  if [ -z "$given" ] || [ "$current" = "$version" ]; then
     say "Gadia est déjà à jour : version $current."
     return 0
   fi
@@ -190,4 +240,9 @@ update() {
   fi
   commit
   say "Mise à jour terminée : version $version."
+  if [ -n "$latest" ] && [ "$latest" != "$version" ]; then
+    # The new command knows how to go further
+    unlock
+    "$BASH" "$GADIA_DIR/bin/gadia" update --yes ${skip_backup:+--skip-backup}
+  fi
 }
