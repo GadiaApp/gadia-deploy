@@ -40,6 +40,12 @@ Utilisation : gadia <commande>
   stop      Arrête Gadia, sans perdre de données
   status    Affiche la version et l'état des services
   doctor    Cherche les problèmes et propose une correction
+  update    Installe une version plus récente. Si elle ne fonctionne pas, l'ancienne
+            revient avec ses données
+            --image I                  image de cette version, sinon la dernière publiée
+            --skip-backup              ne fait pas de sauvegarde avant
+            --cancel                   revient à l'ancienne version après une interruption
+            --yes                      ne pose aucune question
   backup    Sauvegarde Gadia
             --to D                     choisit la destination : /dossier,
                                        s3:https://hôte/seau ou sftp:utilisateur@hôte:/dossier
@@ -83,6 +89,8 @@ on_exit() {
 . "$(script_dir)/backup.sh"
 # shellcheck source-path=SCRIPTDIR source=restore.sh
 . "$(script_dir)/restore.sh"
+# shellcheck source-path=SCRIPTDIR source=update.sh
+. "$(script_dir)/update.sh"
 
 # setting <name>: value written in gadia.env
 setting() {
@@ -288,20 +296,50 @@ check_dns() {
     warn "$domain ne mène encore à aucun serveur. Ajoutez-le chez votre fournisseur de nom de domaine."
 }
 
+# replace <file> <mode>: with the standard input. In one go: an interruption leaves one or the other
+replace() {
+  cat >"$1.new" && chmod "$2" "$1.new" || return 1
+  # Otherwise a power cut could leave an empty file under the final name
+  flush "$1.new"
+  mv "$1.new" "$1"
+}
+
+# write_program <folder>: the files that belong to a version of Gadia. The
+# command becomes a single file, so that two versions never mix.
+write_program() {
+  local file
+  mkdir -p "$GADIA_DIR/bin" "$GADIA_DIR/caddy" "$GADIA_DIR/systemd" || return 1
+  for file in "$1"/compose/*.yml; do
+    replace "$GADIA_DIR/${file##*/}" 644 <"$file" || return 1
+  done
+  for file in "$1"/compose/caddy/*; do
+    replace "$GADIA_DIR/caddy/${file##*/}" 644 <"$file" || return 1
+  done
+  for file in "$1"/systemd/*; do
+    replace "$GADIA_DIR/systemd/${file##*/}" 644 <"$file" || return 1
+  done
+  # shellcheck disable=SC2016 # searched as it is
+  awk -v folder="$1/cli/" '
+    /^\. "\$\(script_dir\)\/[a-z]+\.sh"$/ {
+      name = $0
+      sub(/^.*\//, "", name)
+      sub(/"$/, "", name)
+      while ((status = (getline line < (folder name))) > 0) print line
+      if (status < 0) exit 1
+      next
+    }
+    { print }' "$1/cli/gadia" >"$GADIA_DIR/bin/gadia.tmp" || return 1
+  replace "$GADIA_DIR/bin/gadia" 755 <"$GADIA_DIR/bin/gadia.tmp" || return 1
+  rm -f "$GADIA_DIR/bin/gadia.tmp" "$GADIA_DIR/bin/backup.sh" "$GADIA_DIR/bin/restore.sh"
+}
+
 write_files() {
-  local source file
+  local source
   source=$(source_dir)
-  mkdir -p "$GADIA_DIR/bin" "$GADIA_DIR/certs" "$GADIA_DIR/caddy" "$GADIA_DIR/systemd"
+  mkdir -p "$GADIA_DIR/certs"
   # Absent when the installed command runs again: its files are in place
   if [ -d "$source/compose" ]; then
-    cp "$source"/compose/*.yml "$GADIA_DIR/"
-    cp "$source"/compose/caddy/*.caddy "$GADIA_DIR/caddy/"
-    cp "$source"/systemd/* "$GADIA_DIR/systemd/"
-    for file in backup.sh restore.sh gadia; do
-      cp "$source/cli/$file" "$GADIA_DIR/bin/$file.new"
-      chmod 755 "$GADIA_DIR/bin/$file.new"
-      mv "$GADIA_DIR/bin/$file.new" "$GADIA_DIR/bin/$file"
-    done
+    write_program "$source" || die "les fichiers de Gadia n'ont pas pu être écrits dans $GADIA_DIR."
   fi
   if [ -n "$cert" ]; then
     (
@@ -359,12 +397,24 @@ is_ready() {
   ' >/dev/null 2>&1
 }
 
+not_started() {
+  # The message of a failed migration comes before many lines of details
+  compose logs --no-color --tail 60 migrate >&2 || true
+  compose logs --no-color --tail 20 web worker >&2 || true
+  die "Gadia n'a pas démarré. Les derniers messages sont ci-dessus."
+}
+
 start() {
-  local deadline=$((SECONDS + TIMEOUT))
-  if ! compose up -d --wait --wait-timeout "$TIMEOUT" --remove-orphans; then
-    compose logs --tail 20 migrate web worker >&2 || true
-    die "Gadia n'a pas démarré. Les derniers messages sont ci-dessus."
-  fi
+  local deadline container
+  compose up -d --wait --wait-timeout "$TIMEOUT" --remove-orphans db || not_started
+  # Without a limit: it may take long on a large database
+  compose up -d --no-deps migrate || not_started
+  container=$(compose ps -aq migrate) || not_started
+  [ "$(docker wait "$container")" = 0 ] || not_started
+  # Before "web", so that visitors only reach a version that works
+  compose up -d --wait --wait-timeout "$TIMEOUT" --no-deps worker || not_started
+  compose up -d --wait --wait-timeout "$TIMEOUT" --remove-orphans || not_started
+  deadline=$((SECONDS + TIMEOUT))
   # Caddy only reads the certificate when it starts
   if [ -n "${restart_caddy:-}" ]; then
     compose restart caddy
@@ -461,6 +511,10 @@ install() {
   [ -n "$image" ] || die "indiquez l'image à utiliser avec --image."
   docker image inspect "$image" >/dev/null 2>&1 || docker pull -q "$image" >/dev/null 2>&1 ||
     die "l'image $image est introuvable."
+  # Its migrations could not be undone
+  if [ -f "$ENV_FILE" ] && [ "$image" != "$(setting GADIA_IMAGE)" ] && [ "$(version_of "$image")" != "$(version_of "$(setting GADIA_IMAGE)")" ]; then
+    die "Gadia est déjà installé dans une autre version. Pour en changer : gadia update --image $image"
+  fi
   if [ ! -f "$ENV_FILE" ] && docker volume inspect "${PROJECT}_db" >/dev/null 2>&1; then
     die "une base de données de Gadia existe, mais $ENV_FILE a disparu. Remettez ce fichier en place : de nouveaux secrets rendraient les données illisibles."
   fi
@@ -551,8 +605,10 @@ state() {
 }
 
 status() {
-  local service state code=0 alert advice
-  say "Version : $(docker image inspect "$(setting GADIA_IMAGE)" --format '{{index .Config.Labels "org.opencontainers.image.version"}}' 2>/dev/null || echo inconnue)"
+  local service state code=0 alert advice latest next next_image
+  say "Version : $(version_of "$(setting GADIA_IMAGE)" || echo inconnue)"
+  check_version
+  if [ -n "$latest" ]; then say "Version disponible : $latest (pour l'installer : gadia update)"; fi
   say "Adresse : https://$(setting GADIA_DOMAIN)"
   say "Sauvegarde : $(backup_summary)"
   find_alert
@@ -598,7 +654,7 @@ certificate() {
 }
 
 doctor() {
-  local free memory service state stopped='' health found days covers chain mode message
+  local free memory service state stopped='' health found days covers chain mode message latest next next_image
   domain=$(setting GADIA_DOMAIN) image=$(setting GADIA_IMAGE) https=$(setting GADIA_HTTPS)
   report OK Docker "$(docker version --format '{{.Server.Version}}'), Compose $(docker compose version --short)"
 
@@ -673,6 +729,11 @@ doctor() {
     report Attention DNS "$domain ne mène à aucun serveur" "Ajoutez-le chez votre fournisseur de nom de domaine, avec l'adresse de ce serveur."
   fi
 
+  check_version
+  if [ -n "$latest" ]; then
+    report Attention Version "la version $latest est disponible" "Lancez : gadia update"
+  fi
+
   report_backups
 
   if [ "$https" = proxy ]; then
@@ -719,7 +780,7 @@ case "$command" in
     check_docker
     restore "$@"
     ;;
-  start | stop | logs | status | doctor | backup)
+  start | stop | logs | status | doctor | backup | update)
     check_docker
     check_installed
     case "$command" in
@@ -741,6 +802,7 @@ case "$command" in
       status) status ;;
       doctor) doctor ;;
       backup) backup "$@" ;;
+      update) update "$@" ;;
     esac
     ;;
   help | -h | --help) usage ;;

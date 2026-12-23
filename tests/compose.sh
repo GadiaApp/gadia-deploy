@@ -157,6 +157,15 @@ grep -q "^503" <<<"$(visit "https://$domain/api/health/ready")" || fail "the mis
 dc start db >/dev/null 2>&1
 wait_ready
 
+echo "6b. A page takes the place of Gadia while it is stopped"
+dc stop web >/dev/null 2>&1
+page=$(visit "https://$domain/eleve/notes")
+[[ $page == "503 "*"revient dans un instant"* ]] || fail "a page should be shown: $page"
+if grep -qE '(src|href)="?http' <<<"$page"; then fail "the page should not load anything"; fi
+grep -q '^503 .*"code":"E_UNAVAILABLE"' <<<"$(visit "https://$domain/api/school")" || fail "the API should answer in JSON"
+dc start web >/dev/null 2>&1
+wait_ready
+
 if [ "${RESTART_DOCKER:-}" = 1 ]; then
   echo "7. Everything comes back after a restart of the server"
   dc exec -T web sh -c 'echo kept >/data/files/kept'

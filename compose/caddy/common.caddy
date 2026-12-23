@@ -2,4 +2,23 @@
 	encode zstd gzip
 	header Strict-Transport-Security "max-age=31536000"
 	reverse_proxy web:3333
+
+	# Only when "web" does not answer: its own errors go through unchanged
+	handle_errors 502 503 504 {
+		header Retry-After 30
+		header Cache-Control no-store
+		@api path /api /api/*
+		handle @api {
+			header Content-Type application/json
+			respond `{"success":false,"error":{"status":503,"code":"E_UNAVAILABLE","message":"Gadia is not available for the moment"}}` 503
+		}
+		handle {
+			header Content-Security-Policy "default-src 'none'; style-src 'unsafe-inline'"
+			root * /etc/caddy
+			rewrite * /maintenance.html
+			file_server {
+				status 503
+			}
+		}
+	}
 }

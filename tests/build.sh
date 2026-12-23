@@ -33,6 +33,7 @@ echo "1. The exact commits are built"
 versions 1.0.0 "$commit" "$commit"
 build || fail "the build should start"
 grep -q "gadia-api.git#$commit" "$work/arguments" || fail "the commit should be given"
+grep -qx "deploy-source=." "$work/arguments" || fail "the files of this repository should be given"
 
 echo "2. Anything but a full commit is refused"
 for bad in "" main abc123; do

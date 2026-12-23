@@ -59,5 +59,6 @@ esac
 
 docker buildx build image --load --tag gadia:dev \
   --build-arg "APP_VERSION=$version" \
+  --build-context deploy-source=. \
   --build-context "api-source=$api" \
   --build-context "frontend-source=$frontend"

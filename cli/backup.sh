@@ -121,7 +121,7 @@ clean_tools() {
   local containers
   containers=$(docker ps -aq --filter "label=$TOOL_LABEL") || return 0
   # shellcheck disable=SC2086 # one word for each container
-  [ -z "$containers" ] || docker rm -f $containers >/dev/null 2>&1 || true
+  [ -z "$containers" ] || docker rm -fv $containers >/dev/null 2>&1 || true
 }
 clean_staging() {
   clean_tools
@@ -452,7 +452,7 @@ backup() {
   fi
   lock
   if [ -n "$(restore_step)" ]; then
-    state_set error "une restauration n'est pas terminée"
+    state_set error "une restauration ou une mise à jour n'est pas terminée"
     check_restored
   fi
   if [ -n "$check" ]; then
