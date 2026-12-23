@@ -1,0 +1,101 @@
+# One instance of Gadia, for one school. No secret goes here: the chart names
+# secrets that already exist.
+
+# Address of Gadia, without https://
+domain: ""
+
+# Secret with APP_KEY, MFA_KEY_BASE64, JWT_PRIVATE_KEY_BASE64 and
+# JWT_PUBLIC_KEY_BASE64 (see "keys" in the README), DB_HOST, DB_USER,
+# DB_PASSWORD, DB_DATABASE, and DB_SSL_CA_BASE64 when the authority of the
+# database is not a public one. With storage.disk=s3, also S3_ACCESS_KEY_ID and
+# S3_SECRET_ACCESS_KEY.
+secretName: ""
+
+image:
+  repository: ghcr.io/gadiaapp/gadia
+  # The version of the chart by default
+  tag: ""
+  # sha256:..., used instead of the tag
+  digest: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+database:
+  port: 5432
+  # Without it, the data of the pupils travels in clear
+  tls: true
+
+storage:
+  # local (a volume) or s3
+  disk: local
+  size: 10Gi
+  className: ""
+  # A volume claim that already exists
+  existingClaim: ""
+  s3:
+    endpoint: ""
+    region: ""
+    bucket: ""
+    forcePathStyle: false
+
+route:
+  # gateway (HTTPRoute), ingress or none
+  type: none
+  gateway:
+    name: ""
+    namespace: ""
+    sectionName: ""
+  ingress:
+    className: ""
+    # Namespace of the controller, allowed to reach Gadia
+    namespace: ""
+    tlsSecretName: ""
+    annotations: {}
+
+networkPolicy:
+  enabled: true
+  # Who can reach Gadia (NetworkPolicyPeer), by default the namespace of the route
+  from: []
+  # Ports that Gadia can reach, besides DNS and the database: HTTPS for S3
+  egressPorts: [443]
+
+# Every night, to S3, in the same format as "gadia backup"
+backup:
+  # Secret with RESTIC_REPOSITORY (s3:https://host/bucket/folder),
+  # RESTIC_PASSWORD (the recovery key), AWS_ACCESS_KEY_ID and
+  # AWS_SECRET_ACCESS_KEY. No backup without it.
+  secretName: ""
+  schedule: "30 2 * * *"
+  timeZone: Europe/Paris
+  # Name of the former server when this instance takes over its backups
+  replaces: ""
+
+# Loads a backup in an empty database before the first start
+restore:
+  # latest, or the identifier of a snapshot
+  snapshot: ""
+  # backup.secretName by default
+  secretName: ""
+
+# Proxies allowed to announce the address of the visitor
+trustedProxies: loopback,uniquelocal
+
+# Other settings that are not secret, for example { LOG_LEVEL: debug }
+env: {}
+
+resources:
+  web:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { memory: 512Mi }
+  worker:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { memory: 512Mi }
+
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []
+
+# The ones of Compose, so that a backup can go from one to the other
+tools:
+  postgres: postgres:18-trixie@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
+  restic: restic/restic:0.20.0@sha256:93999df80d4ac6cb148e82d2ef1fe6a81996f17ff535e772723538211b31555a

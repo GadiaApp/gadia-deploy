@@ -1,0 +1,54 @@
+# What a school has outside of the chart: a database with TLS, and S3
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: database, namespace: services }
+spec:
+  selector: { matchLabels: { app: database } }
+  template:
+    metadata: { labels: { app: database } }
+    spec:
+      securityContext: { fsGroup: 999 }
+      containers:
+        - name: postgres
+          image: postgres:18-trixie@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
+          # Refuses any connection without TLS
+          command:
+            - bash
+            - -c
+            - |
+              printf 'local all all trust\nhostssl all all all scram-sha-256\n' >/tmp/hba
+              exec docker-entrypoint.sh postgres -c ssl=on -c ssl_cert_file=/tls/tls.crt -c ssl_key_file=/tls/tls.key -c hba_file=/tmp/hba
+          env: [{ name: POSTGRES_PASSWORD, value: throwaway }]
+          readinessProbe: { exec: { command: [pg_isready, -q, -h, 127.0.0.1] }, periodSeconds: 1 }
+          volumeMounts: [{ name: tls, mountPath: /tls }]
+      volumes: [{ name: tls, secret: { secretName: database, defaultMode: 0440 } }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: database, namespace: services }
+spec: { selector: { app: database }, ports: [{ port: 5432 }] }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: s3, namespace: services }
+spec:
+  selector: { matchLabels: { app: s3 } }
+  template:
+    metadata: { labels: { app: s3 } }
+    spec:
+      # Its address would otherwise be read as settings, such as S3_PORT
+      enableServiceLinks: false
+      containers:
+        - name: s3
+          image: chrislusf/seaweedfs:4.59
+          args: [mini, -dir=/data]
+          env:
+            - { name: AWS_ACCESS_KEY_ID, value: access-key-id }
+            - { name: AWS_SECRET_ACCESS_KEY, value: s3-very-secret }
+            - { name: S3_BUCKET, value: backups }
+          readinessProbe: { tcpSocket: { port: 8333 }, periodSeconds: 1 }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: s3, namespace: services }
+spec: { selector: { app: s3 }, ports: [{ port: 8333 }] }
