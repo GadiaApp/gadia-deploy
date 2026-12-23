@@ -159,6 +159,7 @@ update() {
       --yes) yes=1 ;;
       --cancel) cancel=1 ;;
       --skip-backup) skip_backup=1 ;;
+      --skip-signature) skip_signature=1 ;;
       --image)
         [ $# -ge 2 ] || misuse "il manque une valeur après --image"
         given=$2
@@ -179,18 +180,23 @@ update() {
   kind=update origin='' adopt='' override=''
   on_exit abandon_update
 
-  find_image "$(setting GADIA_IMAGE)"
+  get_image "$(setting GADIA_IMAGE)"
   current=$(version_of "$(setting GADIA_IMAGE)")
   if [ -z "$given" ]; then
     find_version || die "la liste des versions est introuvable ou inutilisable. Vérifiez la connexion à Internet du serveur, puis relancez."
     if [ -n "$latest" ] && [ -z "$next" ]; then
       die "la version $current ne peut pas passer directement à la version $latest. Suivez les instructions de cette version."
     fi
+    # Another list is a choice of the school
+    if [ -n "$next_image" ] && [ -z "$(setting GADIA_UPDATE_URL)" ] && ! is_official "$next_image"; then
+      die "l'image proposée n'est pas celle de Gadia : $next_image. Rien n'a changé."
+    fi
     given=$next_image version=$next
   fi
   if [ -n "$given" ]; then
     say "Téléchargement de la nouvelle version…"
-    find_image "$given"
+    get_image "$given"
+    given=$image_name
     [ -z "$version" ] || [ "$version" = "$(version_of "$given")" ] ||
       die "l'image téléchargée ne correspond pas à la version $version annoncée. Rien n'a changé."
     version=$(version_of "$given")
@@ -252,6 +258,6 @@ update() {
   if [ -n "$latest" ] && [ "$latest" != "$version" ]; then
     # The new command knows how to go further
     unlock
-    "$BASH" "$GADIA_DIR/bin/gadia" update --yes ${skip_backup:+--skip-backup}
+    "$BASH" "$GADIA_DIR/bin/gadia" update --yes ${skip_backup:+--skip-backup} ${skip_signature:+--skip-signature}
   fi
 }

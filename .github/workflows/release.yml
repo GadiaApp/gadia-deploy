@@ -1,0 +1,180 @@
+name: Release
+
+# The name of this file and the tag are the identity that "gadia" looks for in
+# the signature: see cli/signature.sh.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+
+env:
+  IMAGE: ghcr.io/gadiaapp/gadia
+  CHARTS: ghcr.io/gadiaapp/charts
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(scripts/release-check.sh "$GITHUB_REF_NAME")
+          # Schools may already use it
+          state=$(scripts/release-state.sh "$GITHUB_REF_NAME")
+          if [ "$state" = published ]; then
+            echo "::error::$GITHUB_REF_NAME is already published. Make a new version."
+            exit 1
+          fi
+          echo "version=$version" >>"$GITHUB_OUTPUT"
+
+  build:
+    needs: check
+    strategy:
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Build and send, without any name that a school could use
+        env:
+          BUILDX_NO_DEFAULT_ATTESTATIONS: 1
+          IMAGE_METADATA: /tmp/metadata.json
+        run: |
+          IMAGE_OUTPUT="type=image,name=$IMAGE,push-by-digest=true,name-canonical=true,push=true" scripts/build.sh
+          jq -er '."containerimage.digest"' /tmp/metadata.json >/tmp/digest
+          cat /tmp/digest
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: digest-${{ runner.arch }}
+          path: /tmp/digest
+
+  tests:
+    needs: build
+    uses: ./.github/workflows/tests.yml
+    with:
+      published: true
+    permissions:
+      contents: read
+      packages: read
+
+  scan:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: /tmp/digests
+      - env:
+          GRYPE_REGISTRY_AUTH_USERNAME: ${{ github.actor }}
+          GRYPE_REGISTRY_AUTH_PASSWORD: ${{ github.token }}
+        run: |
+          scripts/scan.sh "$IMAGE@$(cat /tmp/digests/digest-X64/digest)" linux/amd64
+          scripts/scan.sh "$IMAGE@$(cat /tmp/digests/digest-ARM64/digest)" linux/arm64
+
+  publish:
+    needs: [check, tests, scan]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: /tmp/digests
+      - run: docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<<"$GH_TOKEN"
+      - name: One image for both architectures
+        run: |
+          # The jobs may be run again long after the first one
+          state=$(scripts/release-state.sh "$GITHUB_REF_NAME")
+          [ "$state" != published ]
+          docker buildx imagetools create --tag "$IMAGE:$VERSION" \
+            "$IMAGE@$(cat /tmp/digests/digest-X64/digest)" "$IMAGE@$(cat /tmp/digests/digest-ARM64/digest)"
+          digest=$(docker buildx imagetools inspect "$IMAGE:$VERSION" --format '{{.Manifest.Digest}}')
+          echo "DIGEST=$digest" >>"$GITHUB_ENV"
+      - name: The command and the lists
+        run: |
+          mkdir /tmp/release
+          scripts/bundle.sh "$IMAGE@$DIGEST" /tmp/release/gadia
+          for arch in amd64 arm64; do scripts/sbom.sh "$IMAGE@$DIGEST" "$arch" >"/tmp/release/gadia-$arch.spdx.json"; done
+          case "$VERSION" in
+            *-rc.*) ;; # never proposed to schools
+            *)
+              former=''
+              if latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>/tmp/error); then
+                gh release download "$latest" --pattern versions.json --dir /tmp/former
+                former=/tmp/former/versions.json
+              elif ! grep -q "HTTP 404" /tmp/error; then
+                cat /tmp/error && exit 1
+              fi
+              from=$(jq -er .from versions.json)
+              node scripts/release-list.mjs "$former" "$VERSION" "$IMAGE@$DIGEST" "$from" >/tmp/release/versions.json
+              ;;
+          esac
+      - name: Sign
+        run: |
+          scripts/sign.sh image "$IMAGE@$DIGEST"
+          for file in /tmp/release/*; do scripts/sign.sh file "$file"; done
+      - name: Anyone can download it
+        run: scripts/public.sh "$IMAGE@$DIGEST"
+      - name: Install it as a school does, with its signature
+        run: |
+          docker image rm -f "$IMAGE@$DIGEST" 2>/dev/null || true
+          sudo bash /tmp/release/gadia install --yes --domain gadia.example.com --https proxy
+          sudo gadia status | grep -x "Version : $VERSION"
+          curl -fsS http://127.0.0.1:3333/api/health/ready
+      - name: The chart, once the image is known to work
+        run: |
+          helm/package.sh "$VERSION" "$DIGEST" /tmp/release
+          helm registry login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<<"$GH_TOKEN"
+          helm push "/tmp/release/gadia-$VERSION.tgz" "oci://$CHARTS" 2>&1 | tee /tmp/push
+          chart=$(sed -n 's/^Digest: \(sha256:[0-9a-f]\{64\}\)$/\1/p' /tmp/push)
+          [ -n "$chart" ]
+          scripts/sign.sh image "$CHARTS/gadia@$chart"
+          mv "/tmp/release/gadia-$VERSION.tgz" "/tmp/release/gadia-chart-$VERSION.tgz"
+          scripts/sign.sh file "/tmp/release/gadia-chart-$VERSION.tgz"
+          scripts/public.sh "$CHARTS/gadia@$chart"
+      - name: Prepare the release, that someone then publishes
+        run: |
+          options=()
+          case "$VERSION" in *-rc.*) options+=(--prerelease) ;; esac
+          state=$(scripts/release-state.sh "$GITHUB_REF_NAME")
+          case "$state" in
+            none) ;;
+            draft) gh release delete "$GITHUB_REF_NAME" --yes ;; # left by a former try
+            *) exit 1 ;;
+          esac
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --generate-notes "${options[@]}" \
+            --title "Gadia $VERSION" /tmp/release/*

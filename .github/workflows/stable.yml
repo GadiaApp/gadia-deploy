@@ -1,0 +1,30 @@
+name: Stable
+
+# Moves the names "stable" and "0.1" once a person has published the release
+on:
+  release:
+    types: [released]
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  move:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      IMAGE: ghcr.io/gadiaapp/gadia
+      TAG: ${{ github.event.release.tag_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - run: |
+          gh release download "$TAG" --pattern versions.json --dir /tmp/release
+          found=$(node scripts/stable-names.mjs /tmp/release/versions.json "${TAG#v}")
+          read -r image names <<<"$found"
+          docker run --rm --tmpfs /tmp -e HOME=/tmp "$(sed -n 's/^COSIGN_IMAGE=//p' cli/signature.sh)" verify "$image" \
+            --certificate-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/release.yml@refs/tags/$TAG" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com >/dev/null
+          docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<<"$GH_TOKEN"
+          for name in $names; do docker buildx imagetools create --tag "$IMAGE:$name" "$image"; done

@@ -1,0 +1,4 @@
+# Known flaws that do not stop a release. Each one needs its reason:
+#   - vulnerability: CVE-2026-0000
+#     reason: "never used by Gadia: ..."
+ignore: []

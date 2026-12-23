@@ -14,8 +14,10 @@ script_dir() {
 source_dir() { dirname "$(script_dir)"; }
 
 if [ -z "${GADIA_DIR:-}" ]; then
-  GADIA_DIR=$(source_dir)
-  [ -f "$GADIA_DIR/compose.yml" ] || GADIA_DIR=/opt/gadia
+  # Only from an installation: next to the file of a release, a compose.yml may
+  # be the one of another project
+  GADIA_DIR=/opt/gadia
+  if [ "$(basename "$(script_dir)")" = bin ] && [ -f "$(source_dir)/compose.yml" ]; then GADIA_DIR=$(source_dir); fi
 fi
 PROJECT=${GADIA_PROJECT:-gadia}
 TIMEOUT=${GADIA_TIMEOUT:-120}
@@ -23,6 +25,7 @@ SECRETS=(APP_KEY MFA_KEY_BASE64 JWT_PRIVATE_KEY_BASE64 JWT_PUBLIC_KEY_BASE64 DB_
 ENV_FILE=$GADIA_DIR/gadia.env
 MIN_DISK_KB=$((5 * 1024 * 1024))
 MIN_MEMORY=$((1900 * 1024 * 1024))
+# Filled in the file of a release, by scripts/bundle.sh
 DEFAULT_IMAGE=
 
 usage() {
@@ -33,7 +36,8 @@ Utilisation : gadia <commande>
             --domain D                 adresse de Gadia, par exemple gadia.mon-lycee.fr
             --https auto|files|proxy   certificat automatique, fourni, ou proxy existant
             --cert F --key F           certificat complet et sa clé, avec --https files
-            --image I                  image à utiliser
+            --image I                  image à utiliser, sinon la version de cette commande
+            --skip-signature           ne contrôle pas la signature de l'image
             --backup D                 destination des sauvegardes
             --yes                      ne pose aucune question
   start     Démarre Gadia
@@ -44,6 +48,7 @@ Utilisation : gadia <commande>
             revient avec ses données
             --image I                  image de cette version, sinon la dernière publiée
             --skip-backup              ne fait pas de sauvegarde avant
+            --skip-signature           ne contrôle pas la signature de l'image
             --cancel                   revient à l'ancienne version après une interruption
             --yes                      ne pose aucune question
   backup    Sauvegarde Gadia
@@ -55,6 +60,7 @@ Utilisation : gadia <commande>
             --from D                   où sont les sauvegardes
             --snapshot S               sauvegarde choisie, sinon la plus récente
             --image I                  image à utiliser, sinon celle de la sauvegarde
+            --skip-signature           ne contrôle pas la signature de l'image
             --cancel                   annule une restauration interrompue
             --replace                  remplace les données de ce serveur, ou l'ancien serveur
             --yes                      ne pose aucune question
@@ -91,6 +97,8 @@ on_exit() {
 . "$(script_dir)/restore.sh"
 # shellcheck source-path=SCRIPTDIR source=update.sh
 . "$(script_dir)/update.sh"
+# shellcheck source-path=SCRIPTDIR source=signature.sh
+. "$(script_dir)/signature.sh"
 
 # setting <name>: value written in gadia.env
 setting() {
@@ -304,6 +312,21 @@ replace() {
   mv "$1.new" "$1"
 }
 
+# bundle <folder>: the command as a single file. Also used by scripts/bundle.sh.
+bundle() {
+  # shellcheck disable=SC2016 # searched as it is
+  awk -v folder="$1/" '
+    /^\. "\$\(script_dir\)\/[a-z]+\.sh"$/ {
+      name = $0
+      sub(/^.*\//, "", name)
+      sub(/"$/, "", name)
+      while ((status = (getline line < (folder name))) > 0) print line
+      if (status < 0) exit 1
+      next
+    }
+    { print }' "$1/gadia"
+}
+
 # write_program <folder>: the files that belong to a version of Gadia. The
 # command becomes a single file, so that two versions never mix.
 write_program() {
@@ -318,29 +341,15 @@ write_program() {
   for file in "$1"/systemd/*; do
     replace "$GADIA_DIR/systemd/${file##*/}" 644 <"$file" || return 1
   done
-  # shellcheck disable=SC2016 # searched as it is
-  awk -v folder="$1/cli/" '
-    /^\. "\$\(script_dir\)\/[a-z]+\.sh"$/ {
-      name = $0
-      sub(/^.*\//, "", name)
-      sub(/"$/, "", name)
-      while ((status = (getline line < (folder name))) > 0) print line
-      if (status < 0) exit 1
-      next
-    }
-    { print }' "$1/cli/gadia" >"$GADIA_DIR/bin/gadia.tmp" || return 1
+  bundle "$1/cli" >"$GADIA_DIR/bin/gadia.tmp" || return 1
   replace "$GADIA_DIR/bin/gadia" 755 <"$GADIA_DIR/bin/gadia.tmp" || return 1
   rm -f "$GADIA_DIR/bin/gadia.tmp" "$GADIA_DIR/bin/backup.sh" "$GADIA_DIR/bin/restore.sh"
 }
 
+# write_files <folder>: the program, and the given certificate
 write_files() {
-  local source
-  source=$(source_dir)
   mkdir -p "$GADIA_DIR/certs"
-  # Absent when the installed command runs again: its files are in place
-  if [ -d "$source/compose" ]; then
-    write_program "$source" || die "les fichiers de Gadia n'ont pas pu être écrits dans $GADIA_DIR."
-  fi
+  write_program "$1" || die "les fichiers de Gadia n'ont pas pu être écrits dans $GADIA_DIR."
   if [ -n "$cert" ]; then
     (
       umask 077
@@ -474,7 +483,7 @@ link_command() {
 }
 
 install() {
-  local yes='' answer='' restart_caddy='' destination=''
+  local yes='' answer='' restart_caddy='' destination='' given='' program
   [ ! -e "$ENV_FILE" ] || check_settings
   check_restored
   image=$(setting GADIA_IMAGE)
@@ -489,6 +498,7 @@ install() {
   while [ $# -gt 0 ]; do
     case "$1" in
       --yes) yes=1 && shift && continue ;;
+      --skip-signature) skip_signature=1 && shift && continue ;;
       --domain | --https | --cert | --key | --image | --backup) [ $# -ge 2 ] || misuse "il manque une valeur après $1" ;;
       *) misuse "option inconnue : $1" ;;
     esac
@@ -497,7 +507,7 @@ install() {
       --https) https=$2 ;;
       --cert) cert=$2 ;;
       --key) key=$2 ;;
-      --image) image=$2 ;;
+      --image) given=$2 ;;
       --backup)
         destination=$2
         check_destination "$destination"
@@ -505,12 +515,15 @@ install() {
     esac
     shift 2
   done
-  image=${image:-$DEFAULT_IMAGE}
+  if [ -z "$given" ] && [ -n "$image" ] && [ -n "$DEFAULT_IMAGE" ] && [ "$image" != "$DEFAULT_IMAGE" ]; then
+    die "Gadia est déjà installé dans une autre version que celle de ce fichier. Pour en changer : gadia update"
+  fi
+  image=${given:-${image:-$DEFAULT_IMAGE}}
 
   check_docker
   [ -n "$image" ] || die "indiquez l'image à utiliser avec --image."
-  docker image inspect "$image" >/dev/null 2>&1 || docker pull -q "$image" >/dev/null 2>&1 ||
-    die "l'image $image est introuvable."
+  get_image "$image"
+  image=$image_name
   # Its migrations could not be undone
   if [ -f "$ENV_FILE" ] && [ "$image" != "$(setting GADIA_IMAGE)" ] && [ "$(version_of "$image")" != "$(version_of "$(setting GADIA_IMAGE)")" ]; then
     die "Gadia est déjà installé dans une autre version. Pour en changer : gadia update --image $image"
@@ -518,6 +531,10 @@ install() {
   if [ ! -f "$ENV_FILE" ] && docker volume inspect "${PROJECT}_db" >/dev/null 2>&1; then
     die "une base de données de Gadia existe, mais $ENV_FILE a disparu. Remettez ce fichier en place : de nouveaux secrets rendraient les données illisibles."
   fi
+
+  program=$(mktemp -d)
+  on_exit "rm -rf '$program'"
+  extract_program "$image" "$program" || die "l'image $image ne contient pas les fichiers de Gadia."
 
   if [ -z "$yes" ]; then
     ask_domain
@@ -546,7 +563,7 @@ install() {
   say "Installation dans ${GADIA_DIR}…"
   mkdir -p "$GADIA_DIR"
   lock
-  write_files
+  write_files "$program"
   write_settings
   say "Téléchargement des composants manquants…"
   pull_components

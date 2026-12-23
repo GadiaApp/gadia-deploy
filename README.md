@@ -2,18 +2,17 @@
 
 Image officielle, Docker Compose, Helm et outils d'exploitation de Gadia.
 
-L'image n'est pas encore publiée : il faut la construire (voir plus bas).
+> **La version 0.1.0 sert à essayer l'installation. Ne pas y mettre de vraies données d'élèves.** Les comptes et les droits seront revus avant l'ouverture aux établissements.
 
-**Ne pas y mettre de vraies données pour l'instant.**
-
-Pour Kubernetes, voir [`helm/README.md`](helm/README.md).
+Pour Kubernetes, voir [`helm/README.md`](helm/README.md). Pour signaler une faille, voir [`SECURITY.md`](SECURITY.md).
 
 ## Installer sur un serveur
 
-Il faut Debian ou Ubuntu, Docker 28 et Compose 2.30 ou plus ([dépôt officiel de Docker](https://docs.docker.com/engine/install/)), 2 Go de mémoire et 5 Go de disque.
+Il faut Debian ou Ubuntu, 2 Go de mémoire, 5 Go de disque, et Docker 28 avec Compose 2.30 ou plus. Prendre Docker dans [son dépôt officiel](https://docs.docker.com/engine/install/) : celui de la distribution est souvent trop ancien. Puis :
 
 ```bash
-sudo cli/gadia install --image gadia:dev
+curl -fLO https://github.com/GadiaApp/gadia-deploy/releases/latest/download/gadia
+sudo bash gadia install
 ```
 
 La commande demande le domaine et le type de HTTPS :
@@ -83,19 +82,49 @@ Gadia télécharge la nouvelle version et fait une sauvegarde sans s'arrêter. L
 - Il faut assez de place libre pour une copie de la base, plus 1 Go.
 - Certaines versions sont des étapes obligatoires : Gadia les installe l'une après l'autre.
 - Pour revenir plus tard à une version plus ancienne, reprendre une sauvegarde faite avec elle : `gadia restore`.
-- `--image` choisit une image précise. Tant qu'aucune version n'est publiée, cette option est nécessaire.
+- `--image` choisit une image précise.
 - `gadia status` et `gadia doctor` cherchent la dernière version sur GitHub, sans rien envoyer sur l'établissement. Pour l'éviter, ajouter `GADIA_UPDATE_CHECK=off` dans `gadia.env`.
 - Avec un proxy existant, c'est lui qui répond pendant la coupure : y prévoir une page pour l'erreur 502.
+
+## Vérifier l'origine de Gadia
+
+`gadia install`, `update` et `restore` contrôlent la signature de l'image avant de l'utiliser. Une signature absente ou fausse est toujours refusée : ne pas utiliser cette image.
+
+Si un pare-feu filtre les sorties, ouvrir le port 443 vers :
+
+| Adresse | Pour |
+|---|---|
+| `ghcr.io`, `pkg-containers.githubusercontent.com` | Image de Gadia et outil de contrôle |
+| `tuf-repo-cdn.sigstore.dev` | Contrôle de la signature |
+| `github.com`, `release-assets.githubusercontent.com` | Commande et liste des versions |
+| `registry-1.docker.io`, `auth.docker.io`, `production.cloudfront.docker.com`, `production.cloudflare.docker.com` | PostgreSQL, Caddy et restic |
+| `acme-v02.api.letsencrypt.org`, `acme.zerossl.com` | Certificat automatique |
+
+Si le contrôle est impossible, `--skip-signature` s'en passe. Démarrer et utiliser Gadia ne demande aucun de ces accès.
+
+Pour vérifier la commande elle-même avant de la lancer, avec [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) :
+
+```bash
+version=0.1.0
+curl -fLO https://github.com/GadiaApp/gadia-deploy/releases/download/v$version/gadia
+curl -fLO https://github.com/GadiaApp/gadia-deploy/releases/download/v$version/gadia.sigstore.json
+cosign verify-blob --bundle gadia.sigstore.json \
+  --certificate-identity "https://github.com/GadiaApp/gadia-deploy/.github/workflows/release.yml@refs/tags/v$version" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com gadia
+```
+
+Chaque publication contient aussi la liste des composants de l'image (`gadia-amd64.spdx.json` et `gadia-arm64.spdx.json`), signée de la même façon. L'image indique les commits exacts de ses sources : `docker image inspect`.
 
 ## Restaurer
 
 Sur un serveur neuf, avec Docker :
 
 ```bash
-sudo cli/gadia restore --from sftp:gadia@serveur:/sauvegardes
+curl -fLO https://github.com/GadiaApp/gadia-deploy/releases/latest/download/gadia
+sudo bash gadia restore --from sftp:gadia@serveur:/sauvegardes
 ```
 
-La commande demande la clé de récupération et la sauvegarde à reprendre. Elle demande aussi si ce serveur remplace l'ancien :
+La commande demande la clé de récupération et la sauvegarde à reprendre. Elle remet la version de Gadia utilisée lors de cette sauvegarde ; `gadia update` installe ensuite la plus récente. Elle demande aussi si ce serveur remplace l'ancien :
 
 - **oui** : il continue les sauvegardes au même endroit. L'ancien serveur ne doit plus servir : ses sauvegardes sont refusées.
 - **non** : c'est un essai, il n'écrit rien dans les sauvegardes.
@@ -130,7 +159,7 @@ Ces réglages sont obligatoires :
 
 `APP_URL`, `APP_KEY`, `MFA_KEY_BASE64`, `JWT_PRIVATE_KEY_BASE64`, `JWT_PUBLIC_KEY_BASE64`, `DB_HOST`, `DB_USER`, `DB_PASSWORD`, `DB_DATABASE`.
 
-Le [`.env.example` de l'API](https://github.com/GadiaApp/gadia-api/blob/main/.env.example) explique chaque réglage. Les clés et le mot de passe de la base se créent avec `(umask 077; docker run --rm --log-driver none gadia:dev keys > gadia.env)` ; ce fichier doit rester privé. **Ne pas le donner tel quel à l'image** : il est fait pour le développement. L'image fixe déjà `NODE_ENV`, `HOST`, `PORT` et `STORAGE_PATH`, à ne pas changer. Elle propose aussi `TZ=Europe/Paris`, `LOG_LEVEL=info`, `DB_PORT=5432`, `LIMITER_STORE=database` et `STORAGE_DISK=local`.
+Le [`.env.example` de l'API](https://github.com/GadiaApp/gadia-api/blob/main/.env.example) explique chaque réglage. Les clés et le mot de passe de la base se créent avec `(umask 077; docker run --rm --log-driver none ghcr.io/gadiaapp/gadia:stable keys > gadia.env)` ; ce fichier doit rester privé. **Ne pas le donner tel quel à l'image** : il est fait pour le développement. L'image fixe déjà `NODE_ENV`, `HOST`, `PORT` et `STORAGE_PATH`, à ne pas changer. Elle propose aussi `TZ=Europe/Paris`, `LOG_LEVEL=info`, `DB_PORT=5432`, `LIMITER_STORE=database` et `STORAGE_DISK=local`.
 
 ### Exemple
 
@@ -140,9 +169,9 @@ Avec les réglages obligatoires dans `gadia.env` et une base PostgreSQL joignabl
 gadia() {
   docker run --env-file gadia.env --read-only --tmpfs /tmp --cap-drop ALL -v gadia:/data "$@"
 }
-gadia --rm gadia:dev migrate
-gadia -d --name gadia-web -p 127.0.0.1:3333:3333 gadia:dev web
-gadia -d --name gadia-worker gadia:dev worker
+gadia --rm ghcr.io/gadiaapp/gadia:0.1.0 migrate
+gadia -d --name gadia-web -p 127.0.0.1:3333:3333 ghcr.io/gadiaapp/gadia:0.1.0 web
+gadia -d --name gadia-worker ghcr.io/gadiaapp/gadia:0.1.0 worker
 ```
 
 ## Construire et essayer
@@ -165,6 +194,11 @@ tests/restore-recovery.sh  # essaie les pannes pendant l'échange des données
 tests/update.sh            # essaie la mise à jour
 tests/update-failures.sh   # essaie les mises à jour qui échouent
 tests/versions.sh          # essaie la recherche de versions
+tests/standalone.sh        # essaie la commande en un seul fichier
+tests/signature.sh         # essaie le contrôle de la signature
+tests/release-list.sh      # essaie la liste des versions
 ```
 
-`versions.json` fixe la version de Gadia et les commits exacts qui la composent.
+Pour installer l'image construite ici : `sudo cli/gadia install --image gadia:dev`. Les fichiers installés viennent de l'image : la reconstruire après un changement dans `cli/` ou `compose/`.
+
+`versions.json` fixe la version de Gadia et les commits exacts qui la composent. Pour publier une version, voir [`docs/release.md`](docs/release.md).

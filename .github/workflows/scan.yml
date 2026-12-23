@@ -1,0 +1,24 @@
+name: Scan
+
+# New flaws are found in versions that did not change. A failure here sends an
+# e-mail: make a new version, or explain the exception in .grype.yaml.
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          count=$(gh api "repos/$GITHUB_REPOSITORY/releases" --jq '[.[] | select(.draft or .prerelease | not)] | length')
+          if [ "$count" = 0 ]; then echo "No version yet" && exit 0; fi
+          for platform in linux/amd64 linux/arm64; do scripts/scan.sh ghcr.io/gadiaapp/gadia:stable "$platform"; done

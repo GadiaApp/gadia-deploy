@@ -24,7 +24,7 @@ secrets >"$work/secrets"
 program=$(program)
 
 new=gadia-next:$$
-next_version 0.2.0 "$new"
+next_version 1000.2.0 "$new"
 
 # former: the version, the data, the settings and the command of before
 former() {
@@ -41,14 +41,14 @@ former() {
 
 if [ "$part" = all ] || [ "$part" = version ]; then
   echo "1. A migration fails halfway"
-  next_version 0.2.0 "gadia-migration:$$" 'COPY broken.js /app/database/migrations/2999000000001_broken.js'
+  next_version 1000.2.0 "gadia-migration:$$" 'COPY broken.js /app/database/migrations/2999000000001_broken.js'
   if gadia update --yes --image "gadia-migration:$$"; then fail "the update should fail"; fi
   grep -q "does_not_exist" "$work/out" || fail "the cause should be shown"
   grep -q "de nouveau en place" "$work/out" || fail "the command should say that the former version is back"
   former
 
   echo "2. The new version does not start"
-  next_version 0.2.0 "gadia-web:$$" 'RUN echo "process.exit(1)" >/app/bin/server.js'
+  next_version 1000.2.0 "gadia-web:$$" 'RUN echo "process.exit(1)" >/app/bin/server.js'
   if gadia update --yes --image "gadia-web:$$"; then fail "the update should fail"; fi
   former
 
@@ -80,7 +80,7 @@ if [ "$part" = all ] || [ "$part" = interrupted ]; then
   done
 
   echo "7. Killed while going back"
-  next_version 0.2.0 "gadia-web:$$" 'RUN echo "process.exit(1)" >/app/bin/server.js'
+  next_version 1000.2.0 "gadia-web:$$" 'RUN echo "process.exit(1)" >/app/bin/server.js'
   broken kill "rename to gadia_restored" update --yes --image "gadia-web:$$"
   gadia start || fail "start should finish going back"
   former
@@ -108,7 +108,7 @@ if [ "$part" = all ] || [ "$part" = start ]; then
   former
 
   echo "10. A worker that does not start: nobody could use the new version"
-  next_version 0.2.0 "gadia-worker:$$" 'RUN sed -i "s|exec node ace.js worker|exit 1|" /usr/local/bin/gadia-entrypoint'
+  next_version 1000.2.0 "gadia-worker:$$" 'RUN sed -i "s|exec node ace.js worker|exit 1|" /usr/local/bin/gadia-entrypoint'
   # Read as they come: Docker only keeps the last 256 events of the server
   docker events --filter event=start --format '{{.Actor.Attributes.name}} {{.Actor.Attributes.image}}' >"$work/all-events" &
   events=$!
@@ -122,7 +122,7 @@ if [ "$part" = all ] || [ "$part" = start ]; then
   if grep -q -- "-web-1 " "$work/events"; then fail "the new version should not have been open to visitors"; fi
 
   echo "11. A migration longer than the time given to the services"
-  next_version 0.2.0 "gadia-slow:$$" 'RUN sed -i "s|this.schema.alterTable|this.schema.raw(\"select pg_sleep(40)\"); this.schema.alterTable|" /app/database/migrations/2999000000000_add_column.js'
+  next_version 1000.2.0 "gadia-slow:$$" 'RUN sed -i "s|this.schema.alterTable|this.schema.raw(\"select pg_sleep(40)\"); this.schema.alterTable|" /app/database/migrations/2999000000000_add_column.js'
   gadia update --yes --image "gadia-slow:$$" || fail "the update should succeed"
   ready || fail "Gadia should answer"
   [ "$(sql "select added from proof")" = yes ] || fail "the migration should have run"
