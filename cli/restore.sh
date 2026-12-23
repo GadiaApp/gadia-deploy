@@ -260,9 +260,10 @@ check_restored() {
 
 json_field() { sed -n "s/.*\"$1\":\"\{0,1\}\([^\",}]*\).*/\1/p"; }
 
-find_image() {
-  docker image inspect "$1" >/dev/null 2>&1 || docker pull -q "$1" >/dev/null 2>&1 ||
-    die "l'image $1 est introuvable. Indiquez-en une autre avec --image."
+# The backup alone cannot bring a program from another place on this server
+allow_image() {
+  [ -z "$given" ] && ! is_official "$image" && ! docker image inspect "$image" >/dev/null 2>&1 || return 0
+  die "cette sauvegarde utilise une image qui n'est pas publiée par Gadia, et que ce serveur n'a pas : $image. Si vous lui faites confiance, ajoutez --image $image"
 }
 
 read_manifest() {
@@ -457,6 +458,7 @@ restore() {
       --yes) yes=1 && shift && continue ;;
       --replace) replace=1 && shift && continue ;;
       --cancel) cancel=1 && shift && continue ;;
+      --skip-signature) skip_signature=1 && shift && continue ;;
       --from | --snapshot | --image) [ $# -ge 2 ] || misuse "il manque une valeur après $1" ;;
       *) misuse "option inconnue : $1" ;;
     esac
@@ -481,7 +483,8 @@ restore() {
   read_restore
   if [ "$step" = starting ] && [ "$kind" != update ]; then
     if [ -n "$given" ]; then
-      find_image "$given"
+      get_image "$given"
+      given=$image_name
       (umask 077 && sed "s|^GADIA_IMAGE=.*|GADIA_IMAGE=$given|" "$ENV_FILE" >"$ENV_FILE.new") && mv "$ENV_FILE.new" "$ENV_FILE" ||
         die "la version n'a pas pu être changée dans $ENV_FILE."
     fi
@@ -499,14 +502,18 @@ restore() {
   open_backups "$from"
   read_manifest latest
   image=${given:-$(printf '%s' "$manifest" | json_field image)}
-  find_image "$image"
+  allow_image
+  get_image "$image"
+  image=$image_name
   choose_snapshot
   read_manifest "$snapshot"
   [ "$(printf '%s' "$manifest" | json_field format)" = 1 ] ||
     die "cette sauvegarde vient d'une version plus récente de Gadia. Utilisez la commande gadia de cette version."
   postgres=$(printf '%s' "$manifest" | json_field postgres)
   image=${given:-$(printf '%s' "$manifest" | json_field image)}
-  find_image "$image"
+  allow_image
+  get_image "$image"
+  image=$image_name
   # Its own files: those of another version may not suit it
   extract_program "$image" "$UPDATE_DIR" || die "l'image $image ne contient pas les fichiers de Gadia."
   [ "$postgres" -le "$(GADIA_DIR=$UPDATE_DIR/compose postgres_version)" ] ||

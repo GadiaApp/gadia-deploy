@@ -34,7 +34,8 @@ Utilisation : gadia <commande>
             --domain D                 adresse de Gadia, par exemple gadia.mon-lycee.fr
             --https auto|files|proxy   certificat automatique, fourni, ou proxy existant
             --cert F --key F           certificat complet et sa clé, avec --https files
-            --image I                  image à utiliser
+            --image I                  image à utiliser, sinon la version de cette commande
+            --skip-signature           ne contrôle pas la signature de l'image
             --backup D                 destination des sauvegardes
             --yes                      ne pose aucune question
   start     Démarre Gadia
@@ -45,6 +46,7 @@ Utilisation : gadia <commande>
             revient avec ses données
             --image I                  image de cette version, sinon la dernière publiée
             --skip-backup              ne fait pas de sauvegarde avant
+            --skip-signature           ne contrôle pas la signature de l'image
             --cancel                   revient à l'ancienne version après une interruption
             --yes                      ne pose aucune question
   backup    Sauvegarde Gadia
@@ -56,6 +58,7 @@ Utilisation : gadia <commande>
             --from D                   où sont les sauvegardes
             --snapshot S               sauvegarde choisie, sinon la plus récente
             --image I                  image à utiliser, sinon celle de la sauvegarde
+            --skip-signature           ne contrôle pas la signature de l'image
             --cancel                   annule une restauration interrompue
             --replace                  remplace les données de ce serveur, ou l'ancien serveur
             --yes                      ne pose aucune question
@@ -92,6 +95,8 @@ on_exit() {
 . "$(script_dir)/restore.sh"
 # shellcheck source-path=SCRIPTDIR source=update.sh
 . "$(script_dir)/update.sh"
+# shellcheck source-path=SCRIPTDIR source=signature.sh
+. "$(script_dir)/signature.sh"
 
 # setting <name>: value written in gadia.env
 setting() {
@@ -491,6 +496,7 @@ install() {
   while [ $# -gt 0 ]; do
     case "$1" in
       --yes) yes=1 && shift && continue ;;
+      --skip-signature) skip_signature=1 && shift && continue ;;
       --domain | --https | --cert | --key | --image | --backup) [ $# -ge 2 ] || misuse "il manque une valeur après $1" ;;
       *) misuse "option inconnue : $1" ;;
     esac
@@ -514,7 +520,8 @@ install() {
 
   check_docker
   [ -n "$image" ] || die "indiquez l'image à utiliser avec --image."
-  find_image "$image"
+  get_image "$image"
+  image=$image_name
   # Its migrations could not be undone
   if [ -f "$ENV_FILE" ] && [ "$image" != "$(setting GADIA_IMAGE)" ] && [ "$(version_of "$image")" != "$(version_of "$(setting GADIA_IMAGE)")" ]; then
     die "Gadia est déjà installé dans une autre version. Pour en changer : gadia update --image $image"
