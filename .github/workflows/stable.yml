@@ -1,0 +1,23 @@
+name: Stable
+
+# Moves the names "stable" and "0.1" once a person has published the release
+on:
+  release:
+    types: [released]
+
+permissions:
+  packages: write
+
+jobs:
+  move:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      IMAGE: ghcr.io/gadiaapp/gadia
+      TAG: ${{ github.event.release.tag_name }}
+      TOKEN: ${{ github.token }}
+    steps:
+      - run: |
+          [[ $TAG =~ ^v([0-9]+\.[0-9]+)\.[0-9]+$ ]] || exit 1
+          docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<<"$TOKEN"
+          docker buildx imagetools create --tag "$IMAGE:${BASH_REMATCH[1]}" --tag "$IMAGE:stable" "$IMAGE:${TAG#v}"
