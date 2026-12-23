@@ -54,6 +54,8 @@ mv "$backup_env" "$work/backup.env"
 printf 'XXXX\n' | gadia backup --to "$work/two" && fail "a wrong confirmation should be refused"
 [ ! -e "$backup_env" ] || fail "the destination should not be set without confirmation"
 mkfifo "$work/keys"
+# Otherwise the key of the former try could be typed
+: >"$work/out"
 (
   exec 3<>"$work/keys"
   for _ in $(seq 1 100); do
