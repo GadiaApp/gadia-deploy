@@ -9,7 +9,7 @@ image=${1:-gadia:dev}
 compose_sql() { sql "$1"; }
 # shellcheck source-path=SCRIPTDIR
 . "$(dirname "$0")/helm-common.sh"
-export GADIA_LOCAL_PORT=50333 GADIA_HTTP_PORT=50080 GADIA_HTTPS_PORT=50443
+export GADIA_LOCAL_PORT=20333 GADIA_HTTP_PORT=20080 GADIA_HTTPS_PORT=20443
 gadia() { "$root/cli/gadia" "$@" >"$work/out" 2>&1; }
 ns=move-$$
 

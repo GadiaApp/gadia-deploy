@@ -7,8 +7,8 @@ set -euo pipefail
 image=${1:-gadia:dev} part=${2:-all}
 # shellcheck source-path=SCRIPTDIR
 . "$(dirname "$0")/common.sh"
-export GADIA_LOCAL_PORT=46333
-if [ "$part" = new ]; then GADIA_LOCAL_PORT=46433; fi
+export GADIA_LOCAL_PORT=16333
+if [ "$part" = new ]; then GADIA_LOCAL_PORT=16433; fi
 
 # shellcheck source-path=SCRIPTDIR
 . "$(dirname "$0")/broken-docker.sh"

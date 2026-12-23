@@ -6,7 +6,7 @@ set -euo pipefail
 image=${1:-gadia:dev}
 # shellcheck source-path=SCRIPTDIR
 . "$(dirname "$0")/common.sh"
-export GADIA_LOCAL_PORT=53333
+export GADIA_LOCAL_PORT=25333
 backup_env=$GADIA_DIR/backup.env
 
 # Records the arguments given to Docker.

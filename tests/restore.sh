@@ -6,7 +6,7 @@ set -euo pipefail
 image=${1:-gadia:dev}
 # shellcheck source-path=SCRIPTDIR
 . "$(dirname "$0")/common.sh"
-export GADIA_LOCAL_PORT=44333
+export GADIA_LOCAL_PORT=14333
 
 gadia() { "$root/cli/gadia" "$@" >"$work/out" 2>&1; }
 content() {
