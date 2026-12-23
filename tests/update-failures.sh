@@ -109,11 +109,15 @@ if [ "$part" = all ] || [ "$part" = start ]; then
 
   echo "10. A worker that does not start: nobody could use the new version"
   next_version 0.2.0 "gadia-worker:$$" 'RUN sed -i "s|exec node ace.js worker|exit 1|" /usr/local/bin/gadia-entrypoint'
-  begin=$(date +%s)
+  # Read as they come: Docker only keeps the last 256 events of the server
+  docker events --filter event=start --format '{{.Actor.Attributes.name}} {{.Actor.Attributes.image}}' >"$work/all-events" &
+  events=$!
+  sleep 1
   if gadia update --yes --image "gadia-worker:$$"; then fail "the update should fail"; fi
+  kill "$events"
+  wait "$events" 2>/dev/null || true
   former
-  docker events --since "$begin" --until "$(date +%s)" --filter event=start \
-    --format '{{.Actor.Attributes.name}} {{.Actor.Attributes.image}}' | grep "gadia-worker:$$" >"$work/events" || true
+  grep "gadia-worker:$$" "$work/all-events" >"$work/events" || true
   grep -q -- "-worker-1 " "$work/events" || fail "the worker should have been tried"
   if grep -q -- "-web-1 " "$work/events"; then fail "the new version should not have been open to visitors"; fi
 
