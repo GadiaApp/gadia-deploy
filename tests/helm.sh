@@ -20,7 +20,8 @@ done
 good=(--set domain=ecole.example.com --set secretName=gadia)
 for bad in "domain=" "domain=https://ecole.example.com" "secretName=" "storage.disk=ftp" "route.type=other" "unknown=1" "route.type=gateway" "route.type=gateway,route.gateway.name=web,route.gateway.namespace=gateways" "storage.disk=s3" "env.DB_HOST=other"; do
   if helm template gadia "$chart" "${good[@]}" --set "$bad" >"$work/out" 2>&1; then fail "\"$bad\" should be refused"; fi
-  grep -q "${bad%%[.=]*}" "$work/out" || fail "the message should name the value of $bad"
+  name=${bad#env.}
+  grep -q "${name%%[.=]*}" "$work/out" || fail "the message should name the value of $bad"
 done
 
 echo "2. An installation in a restricted namespace, with a database in TLS"
