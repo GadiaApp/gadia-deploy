@@ -260,6 +260,10 @@
         "replaces": {
           "type": "string",
           "pattern": "^[A-Za-z0-9._-]*$"
+        },
+        "server": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]*$"
         }
       }
     },
@@ -284,6 +288,12 @@
       "type": "object",
       "additionalProperties": {
         "type": "string"
+      },
+      "propertyNames": {
+        "pattern": "^[A-Z][A-Z0-9_]*$",
+        "not": {
+          "pattern": "^(DB_|STORAGE_|S3_|GADIA_|APP_URL$|TRUSTED_PROXIES$)"
+        }
       }
     },
     "resources": {
@@ -294,6 +304,9 @@
           "type": "object"
         },
         "worker": {
+          "type": "object"
+        },
+        "tools": {
           "type": "object"
         }
       }

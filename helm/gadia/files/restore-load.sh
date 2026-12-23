@@ -7,6 +7,13 @@ fail() {
   echo "Erreur : $*" >&2
   exit 1
 }
+# The former pod, or a former try, may have finished since restore-check.sh
+loaded=$(psql -XAtc "select shobj_description(oid, 'pg_database') from pg_database where datname = current_database()") ||
+  fail "la base de données ne répond pas."
+if [ "$loaded" = "gadia-restore:$SNAPSHOT" ]; then
+  rm -f /data/.restoring
+  exit 0
+fi
 [ "$(cat /work/postgres)" -le "$(pg_restore --version | sed 's/[^0-9]*\([0-9]*\).*/\1/')" ] ||
   fail "cette sauvegarde vient d'un PostgreSQL plus récent."
 echo "Chargement de la base…"

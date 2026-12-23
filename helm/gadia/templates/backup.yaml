@@ -43,6 +43,7 @@ spec:
               env:
                 {{- include "gadia.ca" . | nindent 16 }}
                 - { name: SETTINGS, value: {{ merge $server $storage | toJson | quote }} }
+              resources: {{ toYaml .Values.resources.tools | nindent 16 }}
               volumeMounts:
                 - { name: scripts, mountPath: /scripts }
                 - { name: work, mountPath: /work }
@@ -53,6 +54,7 @@ spec:
               command: [bash, /scripts/dump.sh]
               {{- include "gadia.container" . | nindent 14 }}
               env: {{- include "gadia.postgres" . | nindent 16 }}
+              resources: {{ toYaml .Values.resources.tools | nindent 16 }}
               volumeMounts:
                 - { name: scripts, mountPath: /scripts }
                 - { name: work, mountPath: /work }
@@ -64,11 +66,12 @@ spec:
               {{- include "gadia.container" . | nindent 14 }}
               envFrom: [{ secretRef: { name: {{ .Values.backup.secretName | quote }} } }]
               env:
-                - { name: SERVER, value: {{ printf "k8s-%s-%s" .Release.Namespace .Release.Name | quote }} }
+                - { name: SERVER, value: {{ .Values.backup.server | default (printf "k8s.%s.%s" .Release.Namespace .Release.Name) | quote }} }
                 - { name: REPLACES, value: {{ .Values.backup.replaces | quote }} }
                 - { name: IMAGE, value: {{ include "gadia.image" . | quote }} }
                 - { name: STORAGE, value: {{ .Values.storage.disk | quote }} }
                 - { name: RESTIC_CACHE_DIR, value: /tmp/cache }
+              resources: {{ toYaml .Values.resources.tools | nindent 16 }}
               volumeMounts:
                 - { name: scripts, mountPath: /scripts }
                 - { name: work, mountPath: /work }

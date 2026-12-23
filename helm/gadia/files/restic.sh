@@ -16,6 +16,8 @@ try() {
   wait "$pid" || code=$?
   trap - TERM INT
   reason=$(grep -E 'retrying|Permission|Fatal|rror' /tmp/errors | head -1 | cut -c1-300) || true
+  # Some messages have none of these words
+  [ -n "$reason" ] || reason=$(tail -1 /tmp/errors | cut -c1-300)
   return "$code"
 }
 
@@ -30,4 +32,11 @@ find_repository() {
     12) die "la clé de récupération n'est pas celle de ces sauvegardes." ;;
     *) die "la destination des sauvegardes est injoignable : $(grep -E 'retrying|Fatal|rror' /tmp/errors | head -1 | cut -c1-300)" ;;
   esac
+}
+
+# Leaves the backups in /tmp/snapshots. Never in a pipe: a failure of restic
+# would be taken for an empty list.
+list_snapshots() {
+  restic snapshots --json --tag gadia --no-lock >/tmp/snapshots 2>/tmp/errors ||
+    die "les sauvegardes n'ont pas pu être lues dans la destination : $(tail -1 /tmp/errors | cut -c1-300)"
 }

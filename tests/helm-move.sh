@@ -59,7 +59,7 @@ helm -n "$ns" uninstall gadia --wait >/dev/null
 echo "3. Killed while the data is being loaded, then restored"
 deploy "$ns" "${options[@]}" --timeout 1s || true
 for _ in $(seq 1 200); do
-  if kubectl -n "$ns" logs -l app.kubernetes.io/component=app -c restore-files 2>/dev/null | grep -q "Lecture"; then break; fi
+  if [[ $(kubectl -n "$ns" logs -l app.kubernetes.io/component=app -c restore-files 2>/dev/null) = *Lecture* ]]; then break; fi
   sleep 0.1
 done
 kubectl -n "$ns" delete pod -l app.kubernetes.io/component=app --grace-period=0 --force >/dev/null 2>&1
@@ -70,7 +70,7 @@ echo "   restored in $((SECONDS - begin))s"
 [ "$(db "$ns" "select value from proof")" = kept ] || fail "the data should be there"
 [ "$(kubectl -n "$ns" exec deploy/gadia -c web -- cat /data/files/a/proof)" = kept ] || fail "the files should be there"
 [ "$(kubectl -n "$ns" exec deploy/gadia -c web -- printenv MFA_KEY_BASE64)" = "$(sed -n 's/^MFA_KEY_BASE64=//p' "$env")" ] || fail "the secrets should be the same"
-kubectl -n "$ns" exec deploy/gadia -c web -- sh -c 'cd /data && ls -A' | grep -qx files || fail "the files should be in place"
+[ "$(kubectl -n "$ns" exec deploy/gadia -c web -- ls -A /data)" = files ] || fail "the files should be in place"
 
 echo "4. A new start does not load it again"
 db "$ns" "update proof set value = 'written on Kubernetes'"

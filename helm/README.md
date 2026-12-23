@@ -48,20 +48,28 @@ helm upgrade --install gadia helm/gadia -n lycee -f lycee.yaml --wait --timeout 
 - **Base de données** : la liaison est chiffrée et le certificat vérifié. Si une autorité privée l'a signé, ajouter `DB_SSL_CA_BASE64` au `Secret` (`base64 < ca.pem | tr -d '\n'`).
 - **Avec CloudNativePG** : `DB_HOST` est `<cluster>-rw.<namespace>.svc`, et l'autorité est la clé `ca.crt` du `Secret` `<cluster>-ca`. Le chart n'installe pas cet opérateur.
 - **HTTPS** : le Gateway ou l'Ingress s'en charge, et doit renvoyer HTTP vers HTTPS. L'en-tête HSTS est ajouté avec un Gateway ; avec un Ingress, le régler dans le contrôleur.
-- **Réseau** : seul le namespace de la route atteint Gadia. Gadia n'atteint que le DNS, la base et le port 443. Pour un S3 sur un autre port : `networkPolicy.egressPorts`. Ces règles demandent un réseau de cluster qui les applique.
+- **Réseau** : seul le namespace de la route atteint Gadia. Si le Gateway répond depuis un autre namespace (`envoy-gateway-system` par exemple), l'indiquer dans `networkPolicy.from`. Gadia n'atteint que le DNS, la base et le port 443. Pour un S3 sur un autre port : `networkPolicy.egressPorts`. Ces règles demandent un réseau de cluster qui les applique.
 - **Fichiers** : `helm uninstall` garde le volume. Le supprimer efface les fichiers de l'établissement.
 
 ## Sauvegarder
 
-Créer le `Secret` nommé par `backup.secretName`. `RESTIC_PASSWORD` est la clé de récupération : la garder aussi hors du cluster.
+Créer le `Secret` nommé par `backup.secretName`. `RESTIC_PASSWORD` est la clé de récupération : la garder aussi hors du cluster, sans elle les sauvegardes sont illisibles.
 
 ```bash
-kubectl -n lycee create secret generic backup \
-  --from-literal=RESTIC_REPOSITORY=s3:https://s3.exemple.fr/sauvegardes/lycee \
-  --from-env-file=backup.env   # RESTIC_PASSWORD, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY
+(umask 077
+ cat > backup.env <<END
+RESTIC_REPOSITORY=s3:https://s3.exemple.fr/sauvegardes/lycee
+RESTIC_PASSWORD=$(LC_ALL=C tr -dc 'A-HJ-NP-Z2-9' </dev/urandom | head -c 32 | fold -w 4 | paste -sd - -)
+AWS_ACCESS_KEY_ID=...
+AWS_SECRET_ACCESS_KEY=...
+END
+)
+kubectl -n lycee create secret generic backup --from-env-file=backup.env
 ```
 
-La sauvegarde part chaque nuit à 2 h 30, au même format que `gadia backup` et avec la même durée de conservation. Un échec se voit dans l'état du `Job` : le surveiller. Tout de suite :
+Chaque établissement a sa propre destination, sa propre clé et, si possible, ses propres accès S3.
+
+La sauvegarde part chaque nuit à 3 h 30, au même format que `gadia backup` et avec la même durée de conservation. Un échec se voit dans l'état du `Job` : le surveiller. Tout de suite :
 
 ```bash
 kubectl -n lycee create job sauvegarde-1 --from=cronjob/gadia-backup
@@ -81,9 +89,13 @@ L'ancienne version s'arrête entièrement avant la migration : l'instance est in
 
 **`helm rollback` seul ne suffit pas** : l'ancienne version refuse une base déjà migrée. Il faut reprendre la sauvegarde faite avant, dans une base vide :
 
-1. Créer une nouvelle base vide, et la mettre dans le `Secret` (`DB_DATABASE`).
-2. Désinstaller, puis renommer ou supprimer le volume des fichiers après vérification de la sauvegarde.
-3. Installer l'ancienne version avec `--set-string restore.snapshot=<identifiant>`.
+1. Trouver l'identifiant de la sauvegarde : `restic snapshots --tag gadia`.
+2. Désinstaller : `helm -n lycee uninstall gadia --wait`. La base et le volume restent.
+3. Créer une nouvelle base vide, et une nouvelle demande de volume, par exemple `gadia-files-2`.
+4. Mettre la nouvelle base dans le `Secret` (`DB_DATABASE`).
+5. Installer l'ancienne version avec `--set storage.existingClaim=gadia-files-2 --set-string restore.snapshot=<identifiant>`.
+
+Supprimer l'ancienne base et l'ancien volume seulement après vérification.
 
 Ce qui a été saisi depuis la sauvegarde est perdu.
 
@@ -92,7 +104,7 @@ Ce qui a été saisi depuis la sauvegarde est perdu.
 1. Reprendre les secrets de la sauvegarde. Sans les mêmes, la restauration est refusée, car les données seraient illisibles :
 
 ```bash
-restic dump latest --tag gadia /backup/config/gadia.env | grep -E '^(APP_KEY|MFA_KEY|JWT_)' > lycee.env
+(umask 077; restic dump latest --tag gadia /backup/config/gadia.env | grep -vE '^(#|GADIA_|DB_|STORAGE_DISK=|TRUSTED_PROXIES=|$)' > lycee.env)
 ```
 
 2. Créer une base vide, compléter `lycee.env` avec les lignes `DB_…`, et créer les deux `Secret`.

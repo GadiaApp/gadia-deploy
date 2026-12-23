@@ -5,11 +5,14 @@ incomplete=incomplete-$SERVER
 
 find_repository
 if [ "$repository" = new ]; then
+  # "gadia restore" writes the key it is given in this form
+  if ! printf '%s' "$RESTIC_PASSWORD" | grep -qxE '([A-Z0-9]{4}-){7}[A-Z0-9]{4}'; then
+    die "la clé de récupération n'a pas la bonne forme : huit groupes de quatre lettres majuscules ou chiffres, séparés par des tirets."
+  fi
   try init || die "la destination ne peut pas être préparée : $reason"
 fi
-last=$(restic snapshots --json --tag gadia --no-lock 2>/dev/null |
-  jq -r 'last | .tags // [] | map(select(startswith("server="))) | first // "" | ltrimstr("server=")') ||
-  die "les sauvegardes n'ont pas pu être lues dans la destination."
+list_snapshots
+last=$(jq -r 'last | .tags // [] | map(select(startswith("server="))) | first // "" | ltrimstr("server=")' /tmp/snapshots)
 case "$last" in
   '' | "$SERVER" | "${REPLACES:-$SERVER}") ;;
   *) die "un autre serveur sauvegarde dans cette destination : $last. Si cette instance prend sa place, réglez backup.replaces=$last" ;;

@@ -6,6 +6,7 @@ chart=$root/helm/gadia
 # Also used after common.sh, which has its own folder and its own end
 : "${work:=$(mktemp -d)}"
 namespaces=()
+recovery_key=ABCD-EFGH-JKLM-NPQR-STUV-WXYZ-2345-6789
 
 finish_cluster() {
   local name
@@ -69,7 +70,7 @@ db() { admin_sql "$2" "$1"; }
 # backup_secret <namespace> <repository> [key]
 backup_secret() {
   kubectl -n "$1" delete secret backup --ignore-not-found >/dev/null
-  kubectl -n "$1" create secret generic backup --from-literal=RESTIC_REPOSITORY="$2" --from-literal=RESTIC_PASSWORD="${3:-recovery-key}" \
+  kubectl -n "$1" create secret generic backup --from-literal=RESTIC_REPOSITORY="$2" --from-literal=RESTIC_PASSWORD="${3:-$recovery_key}" \
     --from-literal=AWS_ACCESS_KEY_ID=access-key-id --from-literal=AWS_SECRET_ACCESS_KEY=s3-very-secret >/dev/null
 }
 

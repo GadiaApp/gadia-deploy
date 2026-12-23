@@ -55,7 +55,8 @@ route:
 
 networkPolicy:
   enabled: true
-  # Who can reach Gadia (NetworkPolicyPeer), by default the namespace of the route
+  # Who can reach Gadia (NetworkPolicyPeer), by default the namespace of the route.
+  # Some Gateways answer from another one, such as envoy-gateway-system.
   from: []
   # Ports that Gadia can reach, besides DNS and the database: HTTPS for S3
   egressPorts: [443]
@@ -63,11 +64,16 @@ networkPolicy:
 # Every night, to S3, in the same format as "gadia backup"
 backup:
   # Secret with RESTIC_REPOSITORY (s3:https://host/bucket/folder),
-  # RESTIC_PASSWORD (the recovery key), AWS_ACCESS_KEY_ID and
+  # RESTIC_PASSWORD (the recovery key, ABCD-EFGH-... see the README), AWS_ACCESS_KEY_ID and
   # AWS_SECRET_ACCESS_KEY. No backup without it.
   secretName: ""
-  schedule: "30 2 * * *"
+  # Not between 2 and 3: this hour is skipped in spring. The backups are also
+  # checked on Sundays.
+  schedule: "30 3 * * *"
   timeZone: Europe/Paris
+  # Name of this instance in the backups, by default k8s.<namespace>.<release>.
+  # Two clusters that use the same destination need different ones.
+  server: ""
   # Name of the former server when this instance takes over its backups
   replaces: ""
 
@@ -81,7 +87,7 @@ restore:
 # Proxies allowed to announce the address of the visitor
 trustedProxies: loopback,uniquelocal
 
-# Other settings that are not secret, for example { LOG_LEVEL: debug }
+# Other settings that are not secret, and that no value above gives, for example { LOG_LEVEL: debug }
 env: {}
 
 resources:
@@ -91,6 +97,10 @@ resources:
   worker:
     requests: { cpu: 50m, memory: 128Mi }
     limits: { memory: 512Mi }
+  # Backup and restoration
+  tools:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { memory: 1Gi }
 
 podAnnotations: {}
 nodeSelector: {}

@@ -11,7 +11,8 @@ if [ "$STORAGE" = local ] && [ ! -e /data/.restoring ] && [ -n "$(find /data/fil
 fi
 
 echo "Lecture de la sauvegarde…"
-id=$(restic snapshots --json --tag gadia --no-lock "$SNAPSHOT" 2>/tmp/errors | jq -r 'last | .id // ""') || id=
+list_snapshots
+id=$(jq -r --arg id "$SNAPSHOT" 'if $id == "latest" then last else (map(select(.id | startswith($id))) | if length == 1 then first else null end) end | .id // ""' /tmp/snapshots)
 [ -n "$id" ] || die "la sauvegarde $SNAPSHOT est introuvable."
 rm -rf /backup/config /backup/database.dump /backup/manifest.json
 try restore "$id:/backup" --no-lock --target /backup --exclude /data || die "la sauvegarde est abîmée ou illisible : $reason"
