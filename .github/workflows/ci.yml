@@ -19,7 +19,7 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
-      - run: shellcheck -x image/entrypoint.sh scripts/build.sh cli/gadia tests/*.sh
+      - run: shellcheck -x image/entrypoint.sh scripts/build.sh cli/gadia tests/*.sh helm/gadia/files/*.sh
       - run: tests/build.sh
       - run: scripts/build.sh
       - run: tests/image.sh
@@ -67,3 +67,18 @@ jobs:
           curl -fsS http://127.0.0.1:3333/api/health/ready
           systemctl is-active gadia-backup.timer
           sudo systemctl start gadia-backup.service
+
+  helm:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    env:
+      GADIA_KUBECONFIG: /tmp/gadia-kubeconfig
+    steps:
+      - uses: actions/checkout@v7
+      - run: scripts/build.sh
+      - run: tests/helm-cluster.sh start
+      - run: tests/parallel.sh helm.sh helm-backup.sh helm-move.sh

@@ -6,6 +6,8 @@ L'image n'est pas encore publiée : il faut la construire (voir plus bas).
 
 **Ne pas y mettre de vraies données pour l'instant.**
 
+Pour Kubernetes, voir [`helm/README.md`](helm/README.md).
+
 ## Installer sur un serveur
 
 Il faut Debian ou Ubuntu, Docker 28 et Compose 2.30 ou plus ([dépôt officiel de Docker](https://docs.docker.com/engine/install/)), 2 Go de mémoire et 5 Go de disque.

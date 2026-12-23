@@ -30,6 +30,56 @@ spec:
       # Time to finish a job. A job cut short is run again.
       terminationGracePeriodSeconds: 60
       initContainers:
+        {{- if .Values.restore.snapshot }}
+        - name: restore-prepare
+          {{- include "gadia.prepare" . | nindent 10 }}
+          env: {{- include "gadia.ca" . | nindent 12 }}
+          volumeMounts:
+            - { name: scripts, mountPath: /scripts }
+            - { name: work, mountPath: /work }
+        - name: restore-check
+          image: {{ .Values.tools.postgres | quote }}
+          command: [bash, /scripts/restore-check.sh]
+          {{- include "gadia.container" . | nindent 10 }}
+          env:
+            {{- include "gadia.postgres" . | nindent 12 }}
+            - { name: SNAPSHOT, value: {{ .Values.restore.snapshot | quote }} }
+          volumeMounts:
+            - { name: scripts, mountPath: /scripts }
+            - { name: work, mountPath: /work }
+            - { name: files, mountPath: /data }
+        - name: restore-files
+          image: {{ .Values.tools.restic | quote }}
+          command: [sh, /scripts/restore-files.sh]
+          {{- include "gadia.container" . | nindent 10 }}
+          envFrom:
+            - secretRef: { name: {{ .Values.restore.secretName | default .Values.backup.secretName | required "restore.secretName, or backup.secretName, is needed to restore" | quote }} }
+          env:
+            {{- range list "APP_KEY" "MFA_KEY_BASE64" "JWT_PRIVATE_KEY_BASE64" }}
+            - { name: {{ . }}, valueFrom: { secretKeyRef: { name: {{ $.Values.secretName | quote }}, key: {{ . }} } } }
+            {{- end }}
+            - { name: SNAPSHOT, value: {{ .Values.restore.snapshot | quote }} }
+            - { name: STORAGE, value: {{ .Values.storage.disk | quote }} }
+            - { name: RESTIC_CACHE_DIR, value: /tmp/cache }
+          volumeMounts:
+            - { name: scripts, mountPath: /scripts }
+            - { name: work, mountPath: /work }
+            - { name: backup, mountPath: /backup }
+            - { name: tmp, mountPath: /tmp }
+            - { name: files, mountPath: /data }
+        - name: restore-load
+          image: {{ .Values.tools.postgres | quote }}
+          command: [bash, /scripts/restore-load.sh]
+          {{- include "gadia.container" . | nindent 10 }}
+          env:
+            {{- include "gadia.postgres" . | nindent 12 }}
+            - { name: SNAPSHOT, value: {{ .Values.restore.snapshot | quote }} }
+          volumeMounts:
+            - { name: scripts, mountPath: /scripts }
+            - { name: work, mountPath: /work }
+            - { name: backup, mountPath: /backup }
+            - { name: files, mountPath: /data }
+        {{- end }}
         - name: migrate
           image: {{ include "gadia.image" . | quote }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
@@ -90,6 +140,14 @@ spec:
       volumes:
         - name: tmp
           emptyDir: {}
+        {{- if .Values.restore.snapshot }}
+        - name: work
+          emptyDir: {}
+        - name: backup
+          emptyDir: {}
+        - name: scripts
+          configMap: { name: {{ .Release.Name }}-scripts }
+        {{- end }}
         - name: files
           {{- if eq .Values.storage.disk "local" }}
           persistentVolumeClaim: { claimName: {{ include "gadia.claim" . | quote }} }

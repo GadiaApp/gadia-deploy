@@ -44,6 +44,7 @@ route:
   gateway:
     name: ""
     namespace: ""
+    # The HTTPS listener: without it, the pages could also be served in clear
     sectionName: ""
   ingress:
     className: ""

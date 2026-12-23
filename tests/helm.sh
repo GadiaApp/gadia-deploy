@@ -18,7 +18,7 @@ for name in postgres restic; do
   grep -rqF "$used" "$root/compose/compose.yml" "$root/cli/backup.sh" || fail "$name should be the same as with Compose"
 done
 good=(--set domain=ecole.example.com --set secretName=gadia)
-for bad in "domain=" "domain=https://ecole.example.com" "secretName=" "storage.disk=ftp" "route.type=other" "unknown=1" "route.type=gateway" "storage.disk=s3"; do
+for bad in "domain=" "domain=https://ecole.example.com" "secretName=" "storage.disk=ftp" "route.type=other" "unknown=1" "route.type=gateway" "route.type=gateway,route.gateway.name=web,route.gateway.namespace=gateways" "storage.disk=s3"; do
   if helm template gadia "$chart" "${good[@]}" --set "$bad" >"$work/out" 2>&1; then fail "\"$bad\" should be refused"; fi
   grep -q "${bad%%[.=]*}" "$work/out" || fail "the message should name the value of $bad"
 done
@@ -94,13 +94,13 @@ touch "$work/done"
 wait
 [ "$(sort -u "$work/pods" | grep -c '^\["')" -ge 2 ] || fail "both versions should have been seen"
 if grep -q , "$work/pods"; then sort "$work/pods" | uniq -c; fail "two versions should never run at the same time"; fi
-[ "$(sql "$ns" 'select count(*) from seen')" = 1 ] || fail "the migration should have run"
+[ "$(db "$ns" 'select count(*) from seen')" = 1 ] || fail "the migration should have run"
 [[ $(web "$ns" /api/health/ready) = "200 "* ]] || fail "the new version should be ready"
 
 next=(--set image.repository=gadia-next --set image.tag=v$$)
 echo "6. The routes are accepted"
-deploy "$ns" "${services[@]}" "${next[@]}" --set route.type=gateway --set route.gateway.name=web --set route.gateway.namespace=gateways || fail "the route should be accepted"
-[ "$(kubectl -n "$ns" get httproute gadia -o jsonpath='{.spec.hostnames[0]} {.spec.rules[0].backendRefs[0].name} {.spec.parentRefs[0].namespace}')" = "ecole.example.com gadia gateways" ] ||
+deploy "$ns" "${services[@]}" "${next[@]}" --set route.type=gateway --set route.gateway.name=web --set route.gateway.namespace=gateways --set route.gateway.sectionName=https || fail "the route should be accepted"
+[ "$(kubectl -n "$ns" get httproute gadia -o jsonpath='{.spec.hostnames[0]} {.spec.rules[0].backendRefs[0].name} {.spec.parentRefs[0].namespace} {.spec.parentRefs[0].sectionName}')" = "ecole.example.com gadia gateways https" ] ||
   fail "the route should exist"
 deploy "$ns" "${services[@]}" "${next[@]}" --set route.type=ingress --set route.ingress.className=nginx --set route.ingress.tlsSecretName=tls --set route.ingress.namespace=ingress || fail "the route should be accepted"
 [ "$(kubectl -n "$ns" get ingress gadia -o jsonpath='{.spec.rules[0].host} {.spec.tls[0].secretName}')" = "ecole.example.com tls" ] || fail "the ingress should exist"

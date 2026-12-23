@@ -187,6 +187,10 @@
                   "namespace": {
                     "type": "string",
                     "minLength": 1
+                  },
+                  "sectionName": {
+                    "type": "string",
+                    "minLength": 1
                   }
                 }
               }

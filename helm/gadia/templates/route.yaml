@@ -8,12 +8,14 @@ spec:
   parentRefs:
     - name: {{ .Values.route.gateway.name | quote }}
       namespace: {{ .Values.route.gateway.namespace | quote }}
-      {{- with .Values.route.gateway.sectionName }}
-      sectionName: {{ . | quote }}
-      {{- end }}
+      sectionName: {{ .Values.route.gateway.sectionName | quote }}
   hostnames: [{{ .Values.domain | quote }}]
   rules:
-    - backendRefs: [{ name: {{ .Release.Name }}, port: 80 }]
+    - filters:
+        - type: ResponseHeaderModifier
+          responseHeaderModifier:
+            set: [{ name: Strict-Transport-Security, value: max-age=31536000 }]
+      backendRefs: [{ name: {{ .Release.Name }}, port: 80 }]
 {{- else if eq .Values.route.type "ingress" }}
 apiVersion: networking.k8s.io/v1
 kind: Ingress
