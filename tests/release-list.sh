@@ -33,6 +33,14 @@ add "$work/former" 0.2.0 "$other" 0.1.0 || fail "it should be accepted"
 [ "$(read_list version)" = "0.1.0 0.2.0 0.10.0" ] || fail "it should appear once"
 [ "$(read_list image)" = "$image $other $image" ] || fail "it should have the new image"
 
+names() { node "$root/scripts/stable-names.mjs" "$work/list" "$1" 2>"$work/errors"; }
+cp "$work/list" "$work/former"
+add "$work/former" 0.2.1 "$image" 0.1.0 || fail "a correction should be added"
+[ "$(names 0.10.0)" = "$image 0.10 stable" ] || fail "the last version should be stable"
+[ "$(names 0.2.1)" = "$image 0.2" ] || fail "a correction of an old version should not be stable"
+[ "$(names 0.2.0)" = "$other" ] || fail "an old version should not take any name"
+if names 9.9.9; then fail "an unknown version should be refused"; fi
+
 echo "3. Anything else is refused, and nothing is written"
 refused() {
   if add "$@"; then fail "\"$*\" should be refused"; fi

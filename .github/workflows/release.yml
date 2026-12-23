@@ -31,8 +31,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           version=$(scripts/release-check.sh "$GITHUB_REF_NAME")
-          # Drafts are not found here. Schools may already use a published one.
-          if gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft 2>/dev/null | grep -qx false; then
+          # Schools may already use it
+          state=$(scripts/release-state.sh "$GITHUB_REF_NAME")
+          if [ "$state" = published ]; then
             echo "::error::$GITHUB_REF_NAME is already published. Make a new version."
             exit 1
           fi
@@ -116,6 +117,9 @@ jobs:
       - run: docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<<"$GH_TOKEN"
       - name: One image for both architectures
         run: |
+          # The jobs may be run again long after the first one
+          state=$(scripts/release-state.sh "$GITHUB_REF_NAME")
+          [ "$state" != published ]
           docker buildx imagetools create --tag "$IMAGE:$VERSION" \
             "$IMAGE@$(cat /tmp/digests/digest-X64/digest)" "$IMAGE@$(cat /tmp/digests/digest-ARM64/digest)"
           digest=$(docker buildx imagetools inspect "$IMAGE:$VERSION" --format '{{.Manifest.Digest}}')
@@ -172,7 +176,11 @@ jobs:
         run: |
           options=()
           case "$VERSION" in *-rc.*) options+=(--prerelease) ;; esac
-          # Left by a former try. Only a draft: a published one stopped the first job.
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then gh release delete "$GITHUB_REF_NAME" --yes; fi
+          state=$(scripts/release-state.sh "$GITHUB_REF_NAME")
+          case "$state" in
+            none) ;;
+            draft) gh release delete "$GITHUB_REF_NAME" --yes ;; # left by a former try
+            *) exit 1 ;;
+          esac
           gh release create "$GITHUB_REF_NAME" --draft --verify-tag --generate-notes "${options[@]}" \
             --title "Gadia $VERSION" /tmp/release/*

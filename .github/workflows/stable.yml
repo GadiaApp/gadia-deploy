@@ -6,6 +6,7 @@ on:
     types: [released]
 
 permissions:
+  contents: read
   packages: write
 
 jobs:
@@ -15,9 +16,15 @@ jobs:
     env:
       IMAGE: ghcr.io/gadiaapp/gadia
       TAG: ${{ github.event.release.tag_name }}
-      TOKEN: ${{ github.token }}
+      GH_TOKEN: ${{ github.token }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - run: |
-          [[ $TAG =~ ^v([0-9]+\.[0-9]+)\.[0-9]+$ ]] || exit 1
-          docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<<"$TOKEN"
-          docker buildx imagetools create --tag "$IMAGE:${BASH_REMATCH[1]}" --tag "$IMAGE:stable" "$IMAGE:${TAG#v}"
+          gh release download "$TAG" --pattern versions.json --dir /tmp/release
+          found=$(node scripts/stable-names.mjs /tmp/release/versions.json "${TAG#v}")
+          read -r image names <<<"$found"
+          docker run --rm "$(sed -n 's/^COSIGN_IMAGE=//p' cli/signature.sh)" verify "$image" \
+            --certificate-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/release.yml@refs/tags/$TAG" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com >/dev/null
+          docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<<"$GH_TOKEN"
+          for name in $names; do docker buildx imagetools create --tag "$IMAGE:$name" "$image"; done
