@@ -2,16 +2,22 @@
 # Run with the image of PostgreSQL. Not compressed: restic does it, and can then
 # send the changes only.
 set -eu
-# Loaded in one transaction, so that it is either absent or complete. An empty
-# backup would otherwise become the latest one.
-schema=$(psql -XAtc "select count(*) from pg_tables where tablename = 'adonis_schema'") || {
-  echo "Erreur : la base de données ne répond pas." >&2
-  exit 1
+query() {
+  psql -XAtc "$1" || {
+    echo "Erreur : la base de données ne répond pas." >&2
+    exit 1
+  }
 }
-[ "$schema" != 0 ] || {
+# Loaded in one transaction, so that it is either absent or complete. An empty
+# backup would otherwise become the latest one. The table alone proves nothing:
+# /api/health/ready creates it.
+migrations=0
+exists=$(query "select to_regclass('adonis_schema') is not null")
+if [ "$exists" = t ]; then migrations=$(query "select count(*) from adonis_schema"); fi
+if [ "$migrations" = 0 ]; then
   echo "Erreur : la base est vide, une restauration n'est sans doute pas terminée. Rien n'a été sauvegardé." >&2
   exit 1
-}
+fi
 echo "Copie de la base…"
 # The rights given to other roles mean nothing on another server
 pg_dump --no-privileges -Fc -Z0 -f /backup/database.dump || {

@@ -63,9 +63,11 @@ back_up "$ns" || fail "the backup should succeed"
 
 echo "3. A database that is not restored yet is not backed up"
 db "$ns" "alter table adonis_schema rename to absent"
+# /api/health/ready creates this table again, empty
+db "$ns" "create table if not exists adonis_schema (like absent); alter table adonis_schema owner to \"$ns\""
 if back_up "$ns"; then fail "the backup should be refused"; fi
 grep -q "restauration" "$work/out" || fail "the message should tell why"
-db "$ns" "alter table absent rename to adonis_schema"
+db "$ns" "drop table adonis_schema; alter table absent rename to adonis_schema"
 [ "$(snapshots)" = 2 ] || fail "it should not count as a backup"
 
 echo "4. Failures are reported, and leave the former backups"
