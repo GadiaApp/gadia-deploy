@@ -1,0 +1,162 @@
+# "web" and "worker" share a pod: with "Recreate", the former version is
+# entirely stopped before the migration, and most volumes can only be used by
+# one node at a time.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+  labels: {{ include "gadia.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  strategy: { type: Recreate }
+  # A migration may take long
+  progressDeadlineSeconds: 3600
+  minReadySeconds: 3
+  selector:
+    matchLabels:
+      {{- include "gadia.selector" . | nindent 6 }}
+      app.kubernetes.io/component: app
+  template:
+    metadata:
+      labels:
+        {{- include "gadia.labels" . | nindent 8 }}
+        app.kubernetes.io/component: app
+      {{- with .Values.podAnnotations }}
+      annotations: {{ toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      {{- include "gadia.pod" . | nindent 6 }}
+      # Time to finish a job. A job cut short is run again.
+      terminationGracePeriodSeconds: 60
+      initContainers:
+        {{- if .Values.restore.snapshot }}
+        - name: restore-prepare
+          {{- include "gadia.prepare" . | nindent 10 }}
+          env: {{- include "gadia.ca" . | nindent 12 }}
+          resources: {{ toYaml .Values.resources.tools | nindent 12 }}
+          volumeMounts:
+            - { name: scripts, mountPath: /scripts }
+            - { name: work, mountPath: /work }
+        - name: restore-check
+          image: {{ .Values.tools.postgres | quote }}
+          command: [bash, /scripts/restore-check.sh]
+          {{- include "gadia.container" . | nindent 10 }}
+          env:
+            {{- include "gadia.postgres" . | nindent 12 }}
+            - { name: SNAPSHOT, value: {{ .Values.restore.snapshot | quote }} }
+          resources: {{ toYaml .Values.resources.tools | nindent 12 }}
+          volumeMounts:
+            - { name: scripts, mountPath: /scripts }
+            - { name: work, mountPath: /work }
+            - { name: files, mountPath: /data }
+        - name: restore-files
+          image: {{ .Values.tools.restic | quote }}
+          command: [sh, /scripts/restore-files.sh]
+          {{- include "gadia.container" . | nindent 10 }}
+          envFrom:
+            - secretRef: { name: {{ .Values.restore.secretName | default .Values.backup.secretName | required "restore.secretName, or backup.secretName, is needed to restore" | quote }} }
+          env:
+            {{- range list "APP_KEY" "MFA_KEY_BASE64" "JWT_PRIVATE_KEY_BASE64" }}
+            - { name: {{ . }}, valueFrom: { secretKeyRef: { name: {{ $.Values.secretName | quote }}, key: {{ . }} } } }
+            {{- end }}
+            - { name: SNAPSHOT, value: {{ .Values.restore.snapshot | quote }} }
+            - { name: STORAGE, value: {{ .Values.storage.disk | quote }} }
+            - { name: RESTIC_CACHE_DIR, value: /tmp/cache }
+          resources: {{ toYaml .Values.resources.tools | nindent 12 }}
+          volumeMounts:
+            - { name: scripts, mountPath: /scripts }
+            - { name: work, mountPath: /work }
+            - { name: backup, mountPath: /backup }
+            - { name: tmp, mountPath: /tmp }
+            - { name: files, mountPath: /data }
+        - name: restore-load
+          image: {{ .Values.tools.postgres | quote }}
+          command: [bash, /scripts/restore-load.sh]
+          {{- include "gadia.container" . | nindent 10 }}
+          env:
+            {{- include "gadia.postgres" . | nindent 12 }}
+            - { name: SNAPSHOT, value: {{ .Values.restore.snapshot | quote }} }
+          resources: {{ toYaml .Values.resources.tools | nindent 12 }}
+          volumeMounts:
+            - { name: scripts, mountPath: /scripts }
+            - { name: work, mountPath: /work }
+            - { name: backup, mountPath: /backup }
+            - { name: files, mountPath: /data }
+        {{- end }}
+        - name: migrate
+          image: {{ include "gadia.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          # Without this mark of an unfinished restoration, now over, a later one
+          # refuses to replace the files
+          command: [sh, -c, rm -f /data/.restoring && exec gadia-entrypoint migrate]
+          {{- include "gadia.container" . | nindent 10 }}
+          {{- include "gadia.env" . | nindent 10 }}
+          resources: {{ toYaml .Values.resources.web | nindent 12 }}
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+            - { name: files, mountPath: /data }
+      containers:
+        - name: web
+          image: {{ include "gadia.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: [web]
+          {{- include "gadia.container" . | nindent 10 }}
+          {{- include "gadia.env" . | nindent 10 }}
+          ports: [{ name: http, containerPort: 3333 }]
+          startupProbe:
+            httpGet: { path: /api/health/live, port: http }
+            periodSeconds: 1
+            failureThreshold: 60
+          livenessProbe:
+            httpGet: { path: /api/health/live, port: http }
+            periodSeconds: 30
+            timeoutSeconds: 5
+          readinessProbe:
+            httpGet: { path: /api/health/ready, port: http }
+            periodSeconds: 10
+            timeoutSeconds: 10
+          resources: {{ toYaml .Values.resources.web | nindent 12 }}
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+            - { name: files, mountPath: /data }
+        - name: worker
+          image: {{ include "gadia.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: [worker]
+          {{- include "gadia.container" . | nindent 10 }}
+          {{- include "gadia.env" . | nindent 10 }}
+          # Alive for 5 seconds: a worker that crashes in a loop is never ready
+          startupProbe:
+            exec:
+              command:
+                - node
+                - -e
+                - >-
+                  const { readFileSync: read } = require("node:fs");
+                  const start = read("/proc/1/stat", "utf8").split(") ")[1].split(" ")[19] / 100;
+                  process.exit(read("/proc/uptime", "utf8").split(" ")[0] - start >= 5 ? 0 : 1)
+            periodSeconds: 1
+            timeoutSeconds: 5
+            failureThreshold: 60
+          resources: {{ toYaml .Values.resources.worker | nindent 12 }}
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+            - { name: files, mountPath: /data }
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        {{- if .Values.restore.snapshot }}
+        - name: work
+          emptyDir: {}
+        - name: backup
+          emptyDir: {}
+        - name: scripts
+          configMap: { name: {{ .Release.Name }}-scripts }
+        {{- end }}
+        - name: files
+          {{- if eq .Values.storage.disk "local" }}
+          persistentVolumeClaim: { claimName: {{ include "gadia.claim" . | quote }} }
+          {{- else }}
+          emptyDir: {}
+          {{- end }}

@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}
+  labels: {{ include "gadia.labels" . | nindent 4 }}
+spec:
+  # There is a single pod: a worker that crashes must not close the site
+  publishNotReadyAddresses: true
+  selector:
+    {{- include "gadia.selector" . | nindent 4 }}
+    app.kubernetes.io/component: app
+  ports: [{ name: http, port: 80, targetPort: http }]

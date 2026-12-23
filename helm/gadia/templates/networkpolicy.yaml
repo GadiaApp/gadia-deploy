@@ -1,0 +1,41 @@
+{{- if .Values.networkPolicy.enabled }}
+# For every pod of this instance, backups included: nothing comes in
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}
+  labels: {{ include "gadia.labels" . | nindent 4 }}
+spec:
+  podSelector: { matchLabels: { {{- include "gadia.selector" . | replace "\n" ", " -}} } }
+  policyTypes: [Ingress, Egress]
+  egress:
+    - ports: [{ port: 53, protocol: UDP }, { port: 53, protocol: TCP }]
+    - ports:
+        - { port: {{ .Values.database.port }}, protocol: TCP }
+        {{- range .Values.networkPolicy.egressPorts }}
+        - { port: {{ . }}, protocol: TCP }
+        {{- end }}
+---
+{{- $from := .Values.networkPolicy.from }}
+{{- $route := .Values.route }}
+{{- if and (not $from) (ne $route.type "none") }}
+{{- $namespace := ternary $route.gateway.namespace $route.ingress.namespace (eq $route.type "gateway") }}
+{{- $from = list (dict "namespaceSelector" (dict "matchLabels" (dict "kubernetes.io/metadata.name" $namespace))) }}
+{{- end }}
+{{- if $from }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-visitors
+  labels: {{ include "gadia.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "gadia.selector" . | nindent 6 }}
+      app.kubernetes.io/component: app
+  policyTypes: [Ingress]
+  ingress:
+    - from: {{ toYaml $from | nindent 8 }}
+      ports: [{ port: http, protocol: TCP }]
+{{- end }}
+{{- end }}
