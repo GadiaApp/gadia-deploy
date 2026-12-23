@@ -8,24 +8,24 @@ image=${1:-gadia:dev}
 . "$(dirname "$0")/common.sh"
 # shellcheck source-path=SCRIPTDIR
 . "$(dirname "$0")/versions-images.sh"
-export GADIA_LOCAL_PORT=49333
+export GADIA_LOCAL_PORT=19333
 registry=registry@sha256:5632e29d4a6e320ed59c1a137df0eb5180f5902d27f737f7ff0e337b5c4efa04
 gadia() { "$GADIA_DIR/bin/gadia" "$@" >"$work/out" 2>&1; }
 
-docker run -d --name "$GADIA_PROJECT-registry" -p 127.0.0.1:49500:5000 "$registry" >/dev/null
+docker run -d --name "$GADIA_PROJECT-registry" -p 127.0.0.1:19500:5000 "$registry" >/dev/null
 for _ in $(seq 1 40); do
-  if curl -fsS -o /dev/null http://127.0.0.1:49500/v2/ 2>/dev/null; then break; fi
+  if curl -fsS -o /dev/null http://127.0.0.1:19500/v2/ 2>/dev/null; then break; fi
   sleep 0.5
 done
 # publish <version>: leaves the name of the image, with its digest, in $published
 publish() {
-  local name=localhost:49500/gadia:$1
+  local name=localhost:19500/gadia:$1
   if [ "$1" = 0.1.0 ]; then
     printf 'FROM %s\nLABEL org.opencontainers.image.version=0.1.0 test=%s\n' "$image" "$GADIA_PROJECT" | docker build -q -t "$name" - >/dev/null
   else
     next_version "$1" "$name"
   fi
-  published=localhost:49500/gadia@$(docker push "$name" | sed -n 's/.*digest: \(sha256:[0-9a-f]*\).*/\1/p')
+  published=localhost:19500/gadia@$(docker push "$name" | sed -n 's/.*digest: \(sha256:[0-9a-f]*\).*/\1/p')
   docker rmi "$name" >/dev/null
 }
 publish 0.1.0 && first=$published

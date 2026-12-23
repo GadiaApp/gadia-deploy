@@ -3,6 +3,6 @@ name: gadia
 description: One instance of Gadia, for one school
 type: application
 version: 0.1.0
-appVersion: "0.1.0-rc.1"
+appVersion: "0.1.0-rc.2"
 kubeVersion: ">=1.32.0-0"
 home: https://github.com/GadiaApp/gadia-deploy

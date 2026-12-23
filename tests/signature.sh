@@ -8,9 +8,9 @@ image=${1:-gadia:dev}
 . "$(dirname "$0")/common.sh"
 # shellcheck source-path=SCRIPTDIR
 . "$(dirname "$0")/versions-images.sh"
-export GADIA_LOCAL_PORT=52333
+export GADIA_LOCAL_PORT=22333
 official=ghcr.io/gadiaapp/gadia
-near=localhost:49600/gadiaapp/gadia
+near=localhost:19600/gadiaapp/gadia
 registry=registry@sha256:5632e29d4a6e320ed59c1a137df0eb5180f5902d27f737f7ff0e337b5c4efa04
 
 # Takes the place of Docker: the registry of Gadia is a local one, and the
@@ -53,9 +53,9 @@ answer() { echo "$1" >"$work/answer" && : >"$work/cosign"; }
 gadia() { PATH="$work/bin:$PATH" "$root/cli/gadia" "$@" >"$work/out" 2>&1; }
 asked() { [ -s "$work/cosign" ]; }
 
-docker run -d --name "$GADIA_PROJECT-registry" -p 127.0.0.1:49600:5000 "$registry" >/dev/null
+docker run -d --name "$GADIA_PROJECT-registry" -p 127.0.0.1:19600:5000 "$registry" >/dev/null
 for _ in $(seq 1 40); do
-  if curl -fsS -o /dev/null http://127.0.0.1:49600/v2/ 2>/dev/null; then break; fi
+  if curl -fsS -o /dev/null http://127.0.0.1:19600/v2/ 2>/dev/null; then break; fi
   sleep 0.5
 done
 printf 'FROM %s\nLABEL org.opencontainers.image.version=1.0.0 test=%s\n' "$image" "$GADIA_PROJECT" | docker build -q -t "$near:1.0.0" - >/dev/null
@@ -134,7 +134,7 @@ RESTIC_PASSWORD=$key gadia restore --from "$work/backups" --yes --replace --imag
 [ "$(image_setting)" = "$second" ] || fail "the content that was checked should be written, not its name"
 
 echo "8. A backup cannot name an image of another registry"
-other=127.0.0.1:49600/gadiaapp/gadia@${second#*@}
+other=127.0.0.1:19600/gadiaapp/gadia@${second#*@}
 sed -i.bak "s|^GADIA_IMAGE=.*|GADIA_IMAGE=$other|" "$env"
 docker pull -q "$other" >/dev/null
 gadia backup --to "$work/others" --yes || fail "the backup should succeed"

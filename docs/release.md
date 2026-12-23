@@ -9,7 +9,7 @@ Une version part d'une étiquette Git. Le workflow `release.yml` construit, essa
 
 ```bash
 git switch main && git pull
-git tag v0.2.0 && git push origin v0.2.0
+git tag -m "Gadia 0.2.0" v0.2.0 && git push origin v0.2.0
 ```
 
 3. Attendre le workflow « Release ». S'il échoue pour une raison passagère, relancer les jobs en échec. S'il faut changer du code, faire une nouvelle version : une étiquette ne se déplace pas.

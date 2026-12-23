@@ -10,11 +10,11 @@ image=${1:-gadia:dev} part=${2:-all}
 . "$(dirname "$0")/broken-docker.sh"
 # shellcheck source-path=SCRIPTDIR
 . "$(dirname "$0")/versions-images.sh"
-export GADIA_LOCAL_PORT=48333 GADIA_TIMEOUT=90
+export GADIA_LOCAL_PORT=18333 GADIA_TIMEOUT=90
 case "$part" in
-  interrupted) GADIA_LOCAL_PORT=48433 ;;
+  interrupted) GADIA_LOCAL_PORT=18433 ;;
   # Shorter than the slow migration
-  start) GADIA_LOCAL_PORT=48533 GADIA_TIMEOUT=30 ;;
+  start) GADIA_LOCAL_PORT=18533 GADIA_TIMEOUT=30 ;;
 esac
 
 "$root/cli/gadia" install --yes --image "$image" --domain "$domain" --https proxy >"$work/out" 2>&1 || fail "the installation should succeed"

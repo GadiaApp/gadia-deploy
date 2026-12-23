@@ -8,7 +8,7 @@ image=${1:-gadia:dev}
 . "$(dirname "$0")/common.sh"
 # shellcheck source-path=SCRIPTDIR
 . "$(dirname "$0")/versions-images.sh"
-export GADIA_LOCAL_PORT=51333
+export GADIA_LOCAL_PORT=21333
 first=gadia:$GADIA_PROJECT-1 second=gadia:$GADIA_PROJECT-2 empty=gadia:$GADIA_PROJECT-3
 docker build -q -t "$first" - >/dev/null <<END
 FROM $image
