@@ -6,7 +6,7 @@ set -euo pipefail
 image=${1:-gadia:dev}
 # shellcheck source-path=SCRIPTDIR
 . "$(dirname "$0")/common.sh"
-export GADIA_LOCAL_PORT=45333
+export GADIA_LOCAL_PORT=15333
 
 # KILL_AT=<pattern>: the command is killed before this call to Docker
 docker_path=$(command -v docker)

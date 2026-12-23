@@ -6,7 +6,7 @@ set -euo pipefail
 image=${1:-gadia:dev}
 # shellcheck source-path=SCRIPTDIR
 . "$(dirname "$0")/common.sh"
-export GADIA_LOCAL_PORT=43333
+export GADIA_LOCAL_PORT=24333
 backup_env=$GADIA_DIR/backup.env
 state=$GADIA_DIR/backup.state
 

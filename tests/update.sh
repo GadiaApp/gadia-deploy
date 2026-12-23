@@ -7,7 +7,7 @@ image=${1:-gadia:dev}
 . "$(dirname "$0")/common.sh"
 # shellcheck source-path=SCRIPTDIR
 . "$(dirname "$0")/versions-images.sh"
-export GADIA_LOCAL_PORT=47333 GADIA_HTTP_PORT=47080 GADIA_HTTPS_PORT=47443
+export GADIA_LOCAL_PORT=17333 GADIA_HTTP_PORT=17080 GADIA_HTTPS_PORT=17443
 
 gadia() { "$root/cli/gadia" "$@" >"$work/out" 2>&1; }
 installed() { "$GADIA_DIR/bin/gadia" "$@" >"$work/out" 2>&1; }

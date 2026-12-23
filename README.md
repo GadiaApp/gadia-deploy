@@ -84,7 +84,7 @@ Gadia télécharge la nouvelle version et fait une sauvegarde sans s'arrêter. L
 - Pour revenir plus tard à une version plus ancienne, reprendre une sauvegarde faite avec elle : `gadia restore`.
 - `--image` choisit une image précise.
 - `gadia status` et `gadia doctor` cherchent la dernière version sur GitHub, sans rien envoyer sur l'établissement. Pour l'éviter, ajouter `GADIA_UPDATE_CHECK=off` dans `gadia.env`.
-- Avec un proxy existant, c'est lui qui répond pendant la coupure : y prévoir une page pour l'erreur 502.
+- Avec un proxy existant, c'est lui qui répond pendant la coupure : y prévoir une page pour les erreurs 502 et 503.
 
 ## Vérifier l'origine de Gadia
 

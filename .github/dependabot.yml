@@ -3,9 +3,13 @@ updates:
   - package-ecosystem: docker
     directory: /image
     schedule: { interval: weekly }
+    # A new major version of Node starts in gadia-api
+    ignore: [{ dependency-name: node, update-types: ["version-update:semver-major"] }]
   - package-ecosystem: docker-compose
     directory: /compose
     schedule: { interval: weekly }
+    # It cannot read the data of the former one
+    ignore: [{ dependency-name: postgres, update-types: ["version-update:semver-major"] }]
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: weekly }

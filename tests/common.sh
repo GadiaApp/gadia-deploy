@@ -5,6 +5,8 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 domain=ecole.example.com
 export GADIA_DIR=$work/gadia GADIA_PROJECT="gadia-install-$$"
+# Each test has its own ports, below 32768: above, Linux may already have given
+# them to an outgoing connection
 export GADIA_HTTP_PORT=28080 GADIA_HTTPS_PORT=28443 GADIA_LOCAL_PORT=23333
 env=$GADIA_DIR/gadia.env
 restic=$(sed -n 's/^RESTIC_IMAGE=//p' "$root/cli/backup.sh")

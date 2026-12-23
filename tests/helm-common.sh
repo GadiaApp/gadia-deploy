@@ -76,13 +76,16 @@ backup_secret() {
 
 # back_up <namespace>: now, and leaves the messages in $work/out
 back_up() {
-  local job=now-$RANDOM result
+  local job=now-$RANDOM result container
   kubectl -n "$1" create job "$job" --from=cronjob/gadia-backup >/dev/null
   for _ in $(seq 1 180); do
     result=$(kubectl -n "$1" get job "$job" -o jsonpath='{.status.succeeded}/{.status.failed}')
     case "$result" in /) sleep 0.5 ;; *) break ;; esac
   done
-  kubectl -n "$1" logs "job/$job" --all-containers >"$work/out" 2>&1 || true
+  # One by one: a container that never started hides the messages of the others
+  for container in prepare dump send; do
+    kubectl -n "$1" logs "job/$job" -c "$container" 2>&1 || true
+  done >"$work/out"
   cat "$work/out" >>"$work/all"
   [ "$result" = 1/ ]
 }
