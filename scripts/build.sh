@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Builds the image gadia:dev from the commits of versions.json.
 # With --local, uses the neighbouring folders ../gadia-api and ../gadia.
+# IMAGE_OUTPUT sends the image elsewhere, as told to "docker buildx build
+# --output"; what was sent is then described in the file IMAGE_METADATA.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -33,7 +35,7 @@ case "${1:-}" in
   --local)
     sources=$(mktemp -d)
     trap 'rm -rf "$sources"' EXIT
-    version="$version-local"
+    version="$version-local" api_commit=local frontend_commit=local
     # Files known to git or not ignored, without settings and keys
     for name in gadia-api gadia; do
       mkdir "$sources/$name"
@@ -57,8 +59,19 @@ case "${1:-}" in
     ;;
 esac
 
-docker buildx build image --load --tag gadia:dev \
+revision=$(git rev-parse HEAD 2>/dev/null) || revision=local
+if [ "$revision" != local ] && [ -n "$(git status --porcelain)" ]; then revision="$revision-dirty"; fi
+
+output=(--load --tag gadia:dev)
+if [ -n "${IMAGE_OUTPUT:-}" ]; then
+  output=(--output "$IMAGE_OUTPUT" --metadata-file "${IMAGE_METADATA:?}")
+fi
+
+docker buildx build image "${output[@]}" \
   --build-arg "APP_VERSION=$version" \
+  --build-arg "DEPLOY_REVISION=$revision" \
+  --build-arg "API_REVISION=$api_commit" \
+  --build-arg "FRONTEND_REVISION=$frontend_commit" \
   --build-context deploy-source=. \
   --build-context "api-source=$api" \
   --build-context "frontend-source=$frontend"

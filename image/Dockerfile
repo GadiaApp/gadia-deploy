@@ -19,7 +19,8 @@ FROM builder AS api
 COPY --from=api-source package.json bun.lock ./
 RUN bun install --frozen-lockfile
 COPY --from=api-source . .
-RUN bun run build
+# The tests are compiled with the rest, and their sources are public
+RUN bun run build && rm -rf build/tests && find build -name '*.map' -delete
 
 FROM builder AS dependencies
 COPY --from=api-source package.json bun.lock ./
@@ -42,6 +43,10 @@ ENV NODE_ENV=production \
   STORAGE_PATH=/data/files \
   APP_VERSION=$APP_VERSION
 
+# Never used here, and with their own security flaws
+RUN rm -rf /usr/local/lib/node_modules /opt/yarn-* \
+  /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg
+
 # A new volume takes the owner of this folder
 RUN install -d -o node -g node /data /data/files
 WORKDIR /app
@@ -56,6 +61,14 @@ COPY --from=deploy-source compose /usr/local/share/gadia/compose
 COPY --from=deploy-source systemd /usr/local/share/gadia/systemd
 COPY keys.mjs /usr/local/lib/gadia/
 COPY --chmod=755 entrypoint.sh /usr/local/bin/gadia-entrypoint
+
+# The exact sources, as the licence asks. At the end, to keep the cache.
+ARG DEPLOY_REVISION
+ARG API_REVISION
+ARG FRONTEND_REVISION
+LABEL org.opencontainers.image.revision="$DEPLOY_REVISION" \
+  net.gadia.api.revision="$API_REVISION" \
+  net.gadia.frontend.revision="$FRONTEND_REVISION"
 
 USER node
 VOLUME /data

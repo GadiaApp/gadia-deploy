@@ -86,6 +86,15 @@ for name in cli compose systemd; do
   diff -r "$(dirname "$0")/../$name" "$work/program/$name" || fail "the image should hold the files of $name"
 done
 
+for name in org.opencontainers.image.revision net.gadia.api.revision net.gadia.frontend.revision; do
+  value=$(docker image inspect "$image" --format "{{index .Config.Labels \"$name\"}}")
+  [[ $value =~ ^([0-9a-f]{40}(-dirty)?|local)$ ]] || fail "$name should be a commit, not \"$value\""
+done
+docker run --rm --network none --entrypoint sh "$image" -c '
+  for tool in npm npx corepack yarn yarnpkg; do ! command -v $tool || exit 1; done
+  [ ! -e /usr/local/lib/node_modules ] && [ ! -e /app/tests ] &&
+    [ -z "$(find /app -name "*.map" -not -path "*/node_modules/*")" ]' >"$work/out" || fail "the image should only hold what it needs"
+
 docker network create "$id" >/dev/null
 docker volume create "$id" >/dev/null
 docker run -d --label "$id" --network "$id" --network-alias db --name "$id-db" \
