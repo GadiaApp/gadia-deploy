@@ -84,3 +84,27 @@ env:
 {{- define "gadia.claim" -}}
 {{ .Values.storage.existingClaim | default (printf "%s-files" .Release.Name) }}
 {{- end }}
+
+{{- /* The tools of PostgreSQL, whose certificate is checked like Gadia does */ -}}
+{{- define "gadia.postgres" -}}
+{{- range $name, $key := dict "PGHOST" "DB_HOST" "PGUSER" "DB_USER" "PGPASSWORD" "DB_PASSWORD" "PGDATABASE" "DB_DATABASE" }}
+- { name: {{ $name }}, valueFrom: { secretKeyRef: { name: {{ $.Values.secretName | quote }}, key: {{ $key }} } } }
+{{- end }}
+- { name: PGPORT, value: {{ .Values.database.port | quote }} }
+- { name: PGCONNECT_TIMEOUT, value: "30" }
+{{- if .Values.database.tls }}
+- { name: PGSSLMODE, value: verify-full }
+- { name: PGSSLROOTCERT, value: /work/ca.pem }
+{{- end }}
+{{- end }}
+
+{{- define "gadia.prepare" -}}
+image: {{ include "gadia.image" . | quote }}
+imagePullPolicy: {{ .Values.image.pullPolicy }}
+command: [node, /scripts/prepare.mjs]
+{{ include "gadia.container" . }}
+{{- end }}
+
+{{- define "gadia.ca" -}}
+- { name: DB_SSL_CA_BASE64, valueFrom: { secretKeyRef: { name: {{ .Values.secretName | quote }}, key: DB_SSL_CA_BASE64, optional: true } } }
+{{- end }}

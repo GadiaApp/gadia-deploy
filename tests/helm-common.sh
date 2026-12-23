@@ -3,16 +3,20 @@
 root=$(cd "$(dirname "$0")/.." && pwd)
 export KUBECONFIG=${GADIA_KUBECONFIG:?start tests/helm-cluster.sh first}
 chart=$root/helm/gadia
-work=$(mktemp -d)
-namespaces=() databases=()
+# Also used after common.sh, which has its own folder and its own end
+: "${work:=$(mktemp -d)}"
+namespaces=()
 
-finish() {
+finish_cluster() {
   local name
   for name in ${namespaces[@]+"${namespaces[@]}"}; do kubectl delete namespace "$name" --wait=false >/dev/null 2>&1 || true; done
-  rm -rf "$work"
 }
-trap finish EXIT
-trap 'exit 130' INT TERM
+if declare -F finish >/dev/null; then
+  on_finish=finish_cluster
+else
+  trap 'finish_cluster; rm -rf "$work"' EXIT
+  trap 'exit 130' INT TERM
+fi
 
 fail() {
   local name
@@ -60,4 +64,35 @@ deploy() {
     --set image.repository="${image%:*}" --set image.tag="${image##*:}" --wait --timeout 100s "$@" >"$work/out" 2>&1
 }
 web() { kubectl -n "$1" exec deploy/gadia -c web -- node -e "fetch('http://127.0.0.1:3333$2').then(async (r) => console.log(r.status, await r.text()))"; }
-sql() { admin_sql "$2" "$1"; }
+db() { admin_sql "$2" "$1"; }
+
+# backup_secret <namespace> <repository> [key]
+backup_secret() {
+  kubectl -n "$1" delete secret backup --ignore-not-found >/dev/null
+  kubectl -n "$1" create secret generic backup --from-literal=RESTIC_REPOSITORY="$2" --from-literal=RESTIC_PASSWORD="${3:-recovery-key}" \
+    --from-literal=AWS_ACCESS_KEY_ID=access-key-id --from-literal=AWS_SECRET_ACCESS_KEY=s3-very-secret >/dev/null
+}
+
+# back_up <namespace>: now, and leaves the messages in $work/out
+back_up() {
+  local job=now-$RANDOM result
+  kubectl -n "$1" create job "$job" --from=cronjob/gadia-backup >/dev/null
+  for _ in $(seq 1 180); do
+    result=$(kubectl -n "$1" get job "$job" -o jsonpath='{.status.succeeded}/{.status.failed}')
+    case "$result" in /) sleep 0.5 ;; *) break ;; esac
+  done
+  kubectl -n "$1" logs "job/$job" --all-containers >"$work/out" 2>&1 || true
+  cat "$work/out" >>"$work/all"
+  [ "$result" = 1/ ]
+}
+
+# restic_reader <namespace> <arguments...>: what is really in the backups
+restic_reader() {
+  local ns=$1
+  shift
+  if ! kubectl -n "$ns" get pod reader >/dev/null 2>&1; then
+    kubectl -n "$ns" run reader --image="$(sed -n 's/^  restic: //p' "$chart/values.yaml")" --restart=Never --overrides='{"spec":{"enableServiceLinks":false,"securityContext":{"runAsNonRoot":true,"runAsUser":1000,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[{"name":"reader","image":"'"$(sed -n 's/^  restic: //p' "$chart/values.yaml")"'","command":["sleep","900"],"envFrom":[{"secretRef":{"name":"backup"}}],"securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}}}]}}' >/dev/null
+    kubectl -n "$ns" wait --for=condition=Ready pod/reader --timeout 60s >/dev/null
+  fi
+  kubectl -n "$ns" exec reader -- restic --no-cache --no-lock "$@"
+}

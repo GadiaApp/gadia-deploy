@@ -1,0 +1,89 @@
+{{- if .Values.backup.secretName }}
+{{- $storage := include "gadia.storage" . | fromYaml }}
+{{- $server := dict "GADIA_IMAGE" (include "gadia.image" .) "GADIA_DOMAIN" .Values.domain "GADIA_HTTPS" "auto" "GADIA_HTTP_PORT" "80" "GADIA_HTTPS_PORT" "443" "GADIA_LOCAL_PORT" "3333" }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ .Release.Name }}-backup
+  labels: {{ include "gadia.labels" . | nindent 4 }}
+spec:
+  schedule: {{ .Values.backup.schedule | quote }}
+  timeZone: {{ .Values.backup.timeZone | quote }}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 21600
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 21600
+      template:
+        metadata:
+          labels:
+            {{- include "gadia.labels" . | nindent 12 }}
+            app.kubernetes.io/component: backup
+        spec:
+          {{- include "gadia.pod" . | nindent 10 }}
+          restartPolicy: Never
+          terminationGracePeriodSeconds: 60
+          {{- if eq .Values.storage.disk "local" }}
+          # Most volumes can only be used by one node at a time
+          affinity:
+            podAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                - topologyKey: kubernetes.io/hostname
+                  labelSelector:
+                    matchLabels:
+                      {{- include "gadia.selector" . | nindent 22 }}
+                      app.kubernetes.io/component: app
+          {{- end }}
+          initContainers:
+            - name: prepare
+              {{- include "gadia.prepare" . | nindent 14 }}
+              env:
+                {{- include "gadia.ca" . | nindent 16 }}
+                - { name: SETTINGS, value: {{ merge $server $storage | toJson | quote }} }
+              volumeMounts:
+                - { name: scripts, mountPath: /scripts }
+                - { name: work, mountPath: /work }
+                - { name: backup, mountPath: /backup }
+                - { name: secrets, mountPath: /secrets, readOnly: true }
+            - name: dump
+              image: {{ .Values.tools.postgres | quote }}
+              command: [bash, /scripts/dump.sh]
+              {{- include "gadia.container" . | nindent 14 }}
+              env: {{- include "gadia.postgres" . | nindent 16 }}
+              volumeMounts:
+                - { name: scripts, mountPath: /scripts }
+                - { name: work, mountPath: /work }
+                - { name: backup, mountPath: /backup }
+          containers:
+            - name: send
+              image: {{ .Values.tools.restic | quote }}
+              command: [sh, /scripts/send.sh]
+              {{- include "gadia.container" . | nindent 14 }}
+              envFrom: [{ secretRef: { name: {{ .Values.backup.secretName | quote }} } }]
+              env:
+                - { name: SERVER, value: {{ printf "k8s-%s-%s" .Release.Namespace .Release.Name | quote }} }
+                - { name: REPLACES, value: {{ .Values.backup.replaces | quote }} }
+                - { name: IMAGE, value: {{ include "gadia.image" . | quote }} }
+                - { name: STORAGE, value: {{ .Values.storage.disk | quote }} }
+                - { name: RESTIC_CACHE_DIR, value: /tmp/cache }
+              volumeMounts:
+                - { name: scripts, mountPath: /scripts }
+                - { name: work, mountPath: /work }
+                - { name: tmp, mountPath: /tmp }
+                - { name: backup, mountPath: /backup }
+                {{- if eq .Values.storage.disk "local" }}
+                - { name: files, mountPath: /backup/data, readOnly: true }
+                {{- end }}
+          volumes:
+            - { name: work, emptyDir: {} }
+            - { name: backup, emptyDir: {} }
+            - { name: tmp, emptyDir: {} }
+            - { name: scripts, configMap: { name: {{ .Release.Name }}-scripts } }
+            - { name: secrets, secret: { secretName: {{ .Values.secretName | quote }} } }
+            {{- if eq .Values.storage.disk "local" }}
+            - { name: files, persistentVolumeClaim: { claimName: {{ include "gadia.claim" . | quote }} } }
+            {{- end }}
+{{- end }}
