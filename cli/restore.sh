@@ -86,7 +86,7 @@ swap() {
     in_volume 'mv files files.previous; mv files.restored files; sync' || return 1
   fi
   mv "$ENV_FILE.restored" "$ENV_FILE" || return 1
-  if [ "$kind" = update ]; then
+  if [ -d "$UPDATE_DIR" ]; then
     save_program && write_program "$UPDATE_DIR" || return 1
   fi
   flush "$GADIA_DIR"
@@ -100,10 +100,10 @@ roll_back() {
   [ "$(restore_step)" = swapping ] || set_step swapping ||
     die "l'avancement n'a pas pu être écrit dans $GADIA_DIR. Le disque est peut-être plein. $again"
   # First, since the former version comes with its own files for Compose
-  if [ "$kind" = update ] && [ -d "$GADIA_DIR/program.previous" ]; then
+  if [ -d "$GADIA_DIR/program.previous" ]; then
     write_program "$GADIA_DIR/program.previous" || die "les fichiers de la version précédente n'ont pas pu être remis en place. $again"
   fi
-  if [ "$kind" = update ] && [ "$(setting GADIA_HTTPS)" != proxy ]; then restart_caddy=1; fi
+  if [ "$(setting GADIA_HTTPS)" != proxy ] && { [ "$kind" = update ] || [ -d "$GADIA_DIR/program.previous" ]; }; then restart_caddy=1; fi
   compose stop web worker migrate || true
   compose up -d --wait --wait-timeout "$TIMEOUT" db || die "la base de données ne démarre pas. $again"
   if has_database gadia_previous; then
@@ -152,7 +152,7 @@ commit() {
     say "Les sauvegardes continuent dans $(backup_setting GADIA_BACKUP). Ne remettez pas l'ancien serveur en marche."
   fi
   if [ "$kind" = update ]; then finish_update; fi
-  rm -rf "$GADIA_DIR/restore" "$GADIA_DIR/program.previous"
+  rm -rf "$GADIA_DIR/restore" "$GADIA_DIR/program.previous" "$UPDATE_DIR"
   rm -f "$RESTORE_ENV" "$ENV_FILE.previous"
   rm -f "$RESTORE_STATE"
   link_command
@@ -172,8 +172,8 @@ recover() {
       ;;
     starting)
       say "Une $(operation) a été interrompue juste avant la fin : Gadia la termine."
+      [ "$(setting GADIA_HTTPS)" = proxy ] || restart_caddy=1
       if [ "$kind" = update ]; then
-        [ "$(setting GADIA_HTTPS)" = proxy ] || restart_caddy=1
         (start) || die "la nouvelle version de Gadia ne démarre pas. Pour revenir à la précédente : gadia update --cancel"
       fi
       [ "$kind" = update ] || (start) || die "Gadia ne démarre pas avec les données restaurées. Pour essayer une autre version : gadia restore --image <image>. Pour revenir aux données précédentes : gadia restore --cancel"
@@ -402,7 +402,7 @@ abandon() {
   clean_staging
   case "$(restore_step)" in
     '' | new | lost)
-      rm -rf "$GADIA_DIR/restore"
+      rm -rf "$GADIA_DIR/restore" "$UPDATE_DIR"
       if [ -n "${loading:-}" ]; then forget_restored; fi
       ;;
   esac
@@ -492,7 +492,6 @@ restore() {
   recover
   find_origin
   kind=
-  [ -f "$GADIA_DIR/compose.yml" ] || write_files
   docker volume create "${PROJECT}_backup" >/dev/null
   on_exit abandon
 
@@ -506,11 +505,13 @@ restore() {
   [ "$(printf '%s' "$manifest" | json_field format)" = 1 ] ||
     die "cette sauvegarde vient d'une version plus récente de Gadia. Utilisez la commande gadia de cette version."
   postgres=$(printf '%s' "$manifest" | json_field postgres)
-  [ "$postgres" -le "$(postgres_version)" ] ||
-    die "cette sauvegarde vient de PostgreSQL $postgres, plus récent que celui de cette version de Gadia."
-  storage=$(printf '%s' "$manifest" | json_field storage)
   image=${given:-$(printf '%s' "$manifest" | json_field image)}
   find_image "$image"
+  # Its own files: those of another version may not suit it
+  extract_program "$image" "$UPDATE_DIR" || die "l'image $image ne contient pas les fichiers de Gadia."
+  [ "$postgres" -le "$(GADIA_DIR=$UPDATE_DIR/compose postgres_version)" ] ||
+    die "cette sauvegarde vient de PostgreSQL $postgres, plus récent que celui de cette version de Gadia."
+  storage=$(printf '%s' "$manifest" | json_field storage)
   domain=$(setting GADIA_DOMAIN)
   confirm_restore
   if [ "$storage" = s3 ] && [ "$origin" = new ] && [ -z "$replace" ]; then
@@ -532,6 +533,9 @@ restore() {
   local_port=${GADIA_LOCAL_PORT:-$(ENV_FILE=$target setting GADIA_LOCAL_PORT)}
   if [ -n "$origin" ]; then
     check_server
+    # Nothing is in place that would have to come back
+    write_files "$UPDATE_DIR"
+    rm -rf "$UPDATE_DIR"
     if [ -f "$GADIA_DIR/restore/certs/cert.pem" ]; then
       cp -p "$GADIA_DIR/restore/certs/"*.pem "$GADIA_DIR/certs/"
       restart_caddy=1
@@ -545,7 +549,13 @@ restore() {
     write_settings "$base" "$ENV_FILE"
   fi
   say "Téléchargement des composants manquants…"
-  pull_components
+  if [ -d "$UPDATE_DIR" ]; then
+    # Named by compose.yml: older versions of Compose want it even here
+    : >"$UPDATE_DIR/compose/gadia.env"
+    GADIA_DIR=$UPDATE_DIR/compose pull_components
+  else
+    pull_components
+  fi
   # Creates the volumes and the networks
   if [ "$origin" = new ]; then compose create || die "Gadia n'a pas pu être préparé."; fi
 
@@ -555,6 +565,9 @@ restore() {
   write_settings "$base" "$ENV_FILE.restored"
 
   say "Mise en place…"
+  # Of a former exchange: going back must not use it
+  rm -rf "$GADIA_DIR/program.previous"
+  if [ -d "$UPDATE_DIR" ] && [ "$https" != proxy ]; then restart_caddy=1; fi
   if ! (swap) || ! (start); then
     case "$(restore_step)" in
       swapping | starting)
