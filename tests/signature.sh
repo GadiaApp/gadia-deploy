@@ -129,6 +129,10 @@ grep -q "signature de l'image n'est pas vérifiée" "$work/out" || fail "there s
 if asked && [ "$(grep -c -x verify "$work/cosign")" != 1 ]; then fail "nothing should be asked"; fi
 [ "$(value)" = kept ] || fail "the data should be there"
 
+answer signed
+RESTIC_PASSWORD=$key gadia restore --from "$work/backups" --yes --replace --image "$official:2.0.0" || fail "the restoration should succeed"
+[ "$(image_setting)" = "$second" ] || fail "the content that was checked should be written, not its name"
+
 echo "8. A backup cannot name an image of another registry"
 other=127.0.0.1:49600/gadiaapp/gadia@${second#*@}
 sed -i.bak "s|^GADIA_IMAGE=.*|GADIA_IMAGE=$other|" "$env"

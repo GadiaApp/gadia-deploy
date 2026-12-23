@@ -97,7 +97,8 @@ Si un pare-feu filtre les sorties, ouvrir le port 443 vers :
 | `ghcr.io`, `pkg-containers.githubusercontent.com` | Image de Gadia et outil de contrôle |
 | `tuf-repo-cdn.sigstore.dev` | Contrôle de la signature |
 | `github.com`, `release-assets.githubusercontent.com` | Commande et liste des versions |
-| `registry-1.docker.io`, `auth.docker.io`, `production.cloudflare.docker.com` | PostgreSQL, Caddy et restic |
+| `registry-1.docker.io`, `auth.docker.io`, `production.cloudfront.docker.com`, `production.cloudflare.docker.com` | PostgreSQL, Caddy et restic |
+| `acme-v02.api.letsencrypt.org`, `acme.zerossl.com` | Certificat automatique |
 
 Si le contrôle est impossible, `--skip-signature` s'en passe. Démarrer et utiliser Gadia ne demande aucun de ces accès.
 

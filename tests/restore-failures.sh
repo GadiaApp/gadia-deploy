@@ -108,4 +108,18 @@ echo "6. The same backup then works, with questions"
 printf '1\n%s\n' "$domain" | gadia restore || fail "the restoration should succeed"
 [ "$(sql "select value from proof")" = old ] || fail "the restored data should be there"
 
+echo "7. Another version finishes it, with its own files"
+docker build -q -t "gadia-other-$$" - >/dev/null <<END
+FROM $image
+USER root
+RUN echo '# other' >>/usr/local/share/gadia/cli/gadia
+USER node
+END
+killed "--remove-orphans"
+gadia restore --image "gadia-other-$$" || fail "the restoration should finish"
+[ "$(tail -1 "$GADIA_DIR/bin/gadia")" = "# other" ] || fail "the command should be the one of this version"
+[ ! -e "$GADIA_DIR/update" ] || fail "nothing should be left"
+docker ps -aq --filter "label=com.docker.compose.project=$GADIA_PROJECT" | xargs docker rm -fv >/dev/null
+docker rmi -f "gadia-other-$$" >/dev/null
+
 echo "Everything works."

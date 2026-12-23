@@ -20,7 +20,7 @@ Un seul brouillon à la fois : la liste des versions repart de la dernière vers
 
 **Version d'essai** : `0.2.0-rc.1`. Elle suit le même chemin, mais n'est jamais proposée aux écoles. Elle s'installe avec `--image ghcr.io/gadiaapp/gadia:0.2.0-rc.1`.
 
-**Toute première publication** : si le workflow dit qu'un paquet est privé, le rendre public dans les réglages de l'organisation (Packages), puis relancer les jobs en échec.
+**Toute première publication** : si le workflow dit qu'un paquet est privé, le rendre public dans les réglages de l'organisation (Packages), puis relancer les jobs en échec. Cela arrive deux fois : pour l'image, puis pour le chart.
 
 ## Imposer une étape
 
@@ -31,16 +31,18 @@ Un seul brouillon à la fois : la liste des versions repart de la dernière vers
 Le plus sûr est de **publier vite une version corrigée** : les serveurs déjà à jour en ont besoin. En attendant, pour ne plus la proposer :
 
 1. Sur GitHub, modifier la publication et cocher « Set as a pre-release ». La précédente redevient la dernière, avec sa propre liste.
-2. Redonner le nom `stable` à la précédente :
+2. Redonner les noms `stable` et `0.2` à la précédente. Il faut un jeton GitHub avec le droit `write:packages` :
 
 ```bash
-docker buildx imagetools create --tag ghcr.io/gadiaapp/gadia:stable ghcr.io/gadiaapp/gadia:0.1.0
+docker login ghcr.io
+docker buildx imagetools create --tag ghcr.io/gadiaapp/gadia:stable --tag ghcr.io/gadiaapp/gadia:0.2 ghcr.io/gadiaapp/gadia:0.2.0
+docker logout ghcr.io
 ```
 
 Ne jamais supprimer l'image : les serveurs qui l'utilisent, et leurs sauvegardes, en ont besoin.
 
 ## Failles connues
 
-Le workflow « Scan » examine la version `stable` chaque lundi et échoue si une faille critique a un correctif. Faire alors une nouvelle version, ou écrire l'exception et sa raison dans `.grype.yaml`.
+Le workflow « Scan » examine la version `stable` chaque lundi et échoue si une faille critique a un correctif. Faire alors une nouvelle version, ou écrire l'exception et sa raison dans `.grype.yaml`. GitHub l'arrête après 60 jours sans activité dans le dépôt : vérifier dans l'onglet Actions qu'il est toujours actif.
 
 Dependabot propose les mises à jour des images de base et des actions. Il ne voit pas les outils nommés dans `cli/`, `scripts/` et `helm/gadia/values.yaml` (restic, cosign, syft, grype) : les vérifier à chaque version. Ses commits ont un trailer, à retirer au moment de la fusion.

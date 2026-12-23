@@ -485,6 +485,11 @@ restore() {
     if [ -n "$given" ]; then
       get_image "$given"
       given=$image_name
+      extract_program "$given" "$UPDATE_DIR" || die "l'image $given ne contient pas les fichiers de Gadia."
+      [ "$(GADIA_DIR=$UPDATE_DIR/compose postgres_version)" = "$(postgres_version)" ] ||
+        die "cette version utilise un autre PostgreSQL. Rien n'a changé."
+      write_program "$UPDATE_DIR" || die "les fichiers de Gadia n'ont pas pu être écrits dans $GADIA_DIR."
+      rm -rf "$UPDATE_DIR"
       (umask 077 && sed "s|^GADIA_IMAGE=.*|GADIA_IMAGE=$given|" "$ENV_FILE" >"$ENV_FILE.new") && mv "$ENV_FILE.new" "$ENV_FILE" ||
         die "la version n'a pas pu être changée dans $ENV_FILE."
     fi
@@ -518,6 +523,8 @@ restore() {
   extract_program "$image" "$UPDATE_DIR" || die "l'image $image ne contient pas les fichiers de Gadia."
   [ "$postgres" -le "$(GADIA_DIR=$UPDATE_DIR/compose postgres_version)" ] ||
     die "cette sauvegarde vient de PostgreSQL $postgres, plus récent que celui de cette version de Gadia."
+  [ -n "$origin" ] || [ "$(GADIA_DIR=$UPDATE_DIR/compose postgres_version)" = "$(postgres_version)" ] ||
+    die "cette sauvegarde vient d'une version qui utilise un autre PostgreSQL. Restaurez-la sur un serveur neuf."
   storage=$(printf '%s' "$manifest" | json_field storage)
   domain=$(setting GADIA_DOMAIN)
   confirm_restore

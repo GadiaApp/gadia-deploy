@@ -33,6 +33,13 @@ if run empty install --yes --domain "$domain" --https proxy; then fail "the imag
 grep -q "ne contient pas" "$work/out" || fail "the message should tell why"
 [ ! -e "$GADIA_DIR" ] || fail "nothing should be written"
 
+# Next to another project of the server
+mkdir -p "$work/other/download"
+echo "services: {}" >"$work/other/compose.yml"
+cp "$work/alone/first" "$work/other/download/gadia"
+(unset GADIA_DIR && bash "$work/other/download/gadia" status >"$work/out" 2>&1) || true
+if grep -qF "$work/other" "$work/out"; then fail "the folder of another project should not be used"; fi
+
 echo "2. The file is enough to install"
 run first install --yes --domain "$domain" --https proxy || fail "the installation should succeed"
 [ "$(image_setting)" = "$first" ] || fail "the image of the file should be used"

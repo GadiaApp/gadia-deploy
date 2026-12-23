@@ -13,9 +13,9 @@ gadia() { "$root/cli/gadia" "$@" >"$work/out" 2>&1; }
 installed() { "$GADIA_DIR/bin/gadia" "$@" >"$work/out" 2>&1; }
 
 new=gadia-next:$$
-next_version 0.2.0 "$new"
+next_version 1000.2.0 "$new"
 printf 'FROM %s\nLABEL org.opencontainers.image.version=0.0.1 test=%s\n' "$image" "$GADIA_PROJECT" | docker build -q -t "gadia-old:$$" - >/dev/null
-printf 'FROM %s\nUSER root\nRUN rm -r /usr/local/share/gadia\nLABEL org.opencontainers.image.version=0.3.0 test=%s\n' "$image" "$GADIA_PROJECT" | docker build -q -t "gadia-bare:$$" - >/dev/null
+printf 'FROM %s\nUSER root\nRUN rm -r /usr/local/share/gadia\nLABEL org.opencontainers.image.version=1000.3.0 test=%s\n' "$image" "$GADIA_PROJECT" | docker build -q -t "gadia-bare:$$" - >/dev/null
 
 openssl req -x509 -newkey rsa:2048 -nodes -days 90 -subj "/CN=$domain" -addext "subjectAltName=DNS:$domain" \
   -keyout "$work/key.pem" -out "$work/cert.pem" 2>/dev/null
@@ -65,14 +65,14 @@ wait
 ready || fail "Gadia should answer"
 [ "$(image_setting)" = "$new" ] || fail "the new version should be used"
 gadia status || fail "status"
-grep -q "Version : 0.2.0" "$work/out" || fail "status should show the new version"
+grep -q "Version : 1000.2.0" "$work/out" || fail "status should show the new version"
 [ "$(value)" = kept ] || fail "the data should be kept"
 [ "$(sql "select added from proof")" = yes ] || fail "the migration should have run"
 [ "$(in_files 'cat files/files/proof')" = kept ] || fail "the files should be kept"
 secrets | diff "$work/secrets" - || fail "the settings should be kept"
 [ "$(docker exec "$GADIA_PROJECT-web-1" printenv PROOF)" = kept ] || fail "the changes of Compose should be kept"
-grep -q '^# 0.2.0$' "$GADIA_DIR/bin/gadia" || fail "the command should be the one of the new version"
-docker exec "$GADIA_PROJECT-caddy-1" grep -q '^# 0.2.0$' /etc/caddy/common.caddy || fail "Caddy should have the new files"
+grep -q '^# 1000.2.0$' "$GADIA_DIR/bin/gadia" || fail "the command should be the one of the new version"
+docker exec "$GADIA_PROJECT-caddy-1" grep -q '^# 1000.2.0$' /etc/caddy/common.caddy || fail "Caddy should have the new files"
 [ "$(docker inspect "$GADIA_PROJECT-caddy-1" --format '{{.State.StartedAt}}')" \> "$before" ] || fail "Caddy should have restarted"
 [ -e "$work/shown" ] || fail "the page should be shown during the update"
 gadia backup --list
@@ -86,11 +86,11 @@ gadia update --yes --image "$new" || fail "the command should succeed"
 [ "$before" = "$(started)" ] || fail "Gadia should not have restarted"
 
 echo "4. Another version fails: Caddy also takes its former files back"
-next_version 0.3.0 "gadia-worker:$$" 'RUN sed -i "s|exec node ace.js worker|exit 1|" /usr/local/bin/gadia-entrypoint'
+next_version 1000.3.0 "gadia-worker:$$" 'RUN sed -i "s|exec node ace.js worker|exit 1|" /usr/local/bin/gadia-entrypoint'
 if gadia update --yes --skip-backup --image "gadia-worker:$$"; then fail "the update should fail"; fi
 ready || fail "Gadia should answer"
 [ "$(image_setting)" = "$new" ] || fail "the former version should be used"
-if docker exec "$GADIA_PROJECT-caddy-1" grep -q '^# 0.3.0$' /etc/caddy/common.caddy; then fail "Caddy should have the former files"; fi
+if docker exec "$GADIA_PROJECT-caddy-1" grep -q '^# 1000.3.0$' /etc/caddy/common.caddy; then fail "Caddy should have the former files"; fi
 [ "$(value)" = kept ] || fail "the data should be kept"
 clean
 

@@ -124,17 +124,9 @@ jobs:
             "$IMAGE@$(cat /tmp/digests/digest-X64/digest)" "$IMAGE@$(cat /tmp/digests/digest-ARM64/digest)"
           digest=$(docker buildx imagetools inspect "$IMAGE:$VERSION" --format '{{.Manifest.Digest}}')
           echo "DIGEST=$digest" >>"$GITHUB_ENV"
-      - name: The chart, with this image
-        run: |
-          mkdir /tmp/release
-          helm/package.sh "$VERSION" "$DIGEST" /tmp/release
-          helm registry login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<<"$GH_TOKEN"
-          helm push "/tmp/release/gadia-$VERSION.tgz" "oci://$CHARTS" 2>&1 | tee /tmp/push
-          chart=$(sed -n 's/^Digest: \(sha256:[0-9a-f]\{64\}\)$/\1/p' /tmp/push)
-          echo "CHART=${chart:?}" >>"$GITHUB_ENV"
-          mv "/tmp/release/gadia-$VERSION.tgz" "/tmp/release/gadia-chart-$VERSION.tgz"
       - name: The command and the lists
         run: |
+          mkdir /tmp/release
           scripts/bundle.sh "$IMAGE@$DIGEST" /tmp/release/gadia
           for arch in amd64 arm64; do scripts/sbom.sh "$IMAGE@$DIGEST" "$arch" >"/tmp/release/gadia-$arch.spdx.json"; done
           case "$VERSION" in
@@ -154,24 +146,26 @@ jobs:
       - name: Sign
         run: |
           scripts/sign.sh image "$IMAGE@$DIGEST"
-          scripts/sign.sh image "$CHARTS/gadia@$CHART"
           for file in /tmp/release/*; do scripts/sign.sh file "$file"; done
-      - name: Anyone can download them
-        run: |
-          mkdir /tmp/nobody
-          for name in "$IMAGE@$DIGEST" "$CHARTS/gadia@$CHART"; do
-            DOCKER_CONFIG=/tmp/nobody docker manifest inspect "$name" >/dev/null || {
-              echo "::error::$name is private. Make this package public in the settings of the organization, then run the failed jobs again."
-              exit 1
-            }
-          done
+      - name: Anyone can download it
+        run: scripts/public.sh "$IMAGE@$DIGEST"
       - name: Install it as a school does, with its signature
         run: |
-          docker logout ghcr.io
           docker image rm -f "$IMAGE@$DIGEST" 2>/dev/null || true
           sudo bash /tmp/release/gadia install --yes --domain gadia.example.com --https proxy
           sudo gadia status | grep -x "Version : $VERSION"
           curl -fsS http://127.0.0.1:3333/api/health/ready
+      - name: The chart, once the image is known to work
+        run: |
+          helm/package.sh "$VERSION" "$DIGEST" /tmp/release
+          helm registry login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<<"$GH_TOKEN"
+          helm push "/tmp/release/gadia-$VERSION.tgz" "oci://$CHARTS" 2>&1 | tee /tmp/push
+          chart=$(sed -n 's/^Digest: \(sha256:[0-9a-f]\{64\}\)$/\1/p' /tmp/push)
+          [ -n "$chart" ]
+          scripts/sign.sh image "$CHARTS/gadia@$chart"
+          mv "/tmp/release/gadia-$VERSION.tgz" "/tmp/release/gadia-chart-$VERSION.tgz"
+          scripts/sign.sh file "/tmp/release/gadia-chart-$VERSION.tgz"
+          scripts/public.sh "$CHARTS/gadia@$chart"
       - name: Prepare the release, that someone then publishes
         run: |
           options=()

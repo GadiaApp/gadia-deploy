@@ -44,6 +44,8 @@ helm upgrade --install gadia oci://ghcr.io/gadiaapp/charts/gadia --version 0.1.0
 
 [`values.yaml`](gadia/values.yaml) explique chaque réglage. Un réglage inconnu ou faux est refusé avant l'envoi. Après un changement dans un `Secret` : `kubectl -n lycee rollout restart deployment gadia`.
 
+**Toujours donner `--version`.** Sans elle, Helm prend le chart le plus récent, même si sa version n'est pas encore annoncée.
+
 Le chart désigne l'image exacte de sa version. Vérifier la signature du chart suffit donc pour les deux, avec [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) :
 
 ```bash

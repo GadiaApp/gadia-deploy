@@ -5,7 +5,7 @@ COSIGN_IMAGE=ghcr.io/sigstore/cosign/cosign:v3.1.7@sha256:14c59b6bf8c81a92558aef
 OFFICIAL_IMAGE=ghcr.io/gadiaapp/gadia
 SIGNED_BY=https://github.com/GadiaApp/gadia-deploy/.github/workflows/release.yml@refs/tags/v
 SIGNED_FOR=https://token.actions.githubusercontent.com
-# What was already checked by this command
+# What this command already checked: "name result", one per line
 checked='' skip_signature=''
 
 is_official() { case "$1" in "$OFFICIAL_IMAGE" | "$OFFICIAL_IMAGE":* | "$OFFICIAL_IMAGE"@*) ;; *) return 1 ;; esac; }
@@ -14,7 +14,7 @@ is_official() { case "$1" in "$OFFICIAL_IMAGE" | "$OFFICIAL_IMAGE":* | "$OFFICIA
 # it runs. Leaves in $image_name how to name it from now on: with its digest,
 # so that it always means the content that was checked.
 get_image() {
-  local downloaded='' digest version
+  local downloaded='' digest version known
   image_name=$1
   if ! docker image inspect "$1" >/dev/null 2>&1; then
     docker pull -q "$1" >/dev/null 2>&1 || die "l'image $1 est introuvable. Indiquez-en une autre avec --image."
@@ -22,10 +22,14 @@ get_image() {
   fi
   # The one in place was checked when it was installed
   if [ "$1" = "$(setting GADIA_IMAGE)" ]; then return 0; fi
-  case " $checked " in *" $1 "*) return 0 ;; esac
+  known=$(printf '%s\n' "$checked" | awk -v name="$1" '$1 == name { print $2; exit }')
+  if [ -n "$known" ]; then
+    image_name=$known
+    return 0
+  fi
   if ! is_official "$1"; then
     warn "l'image $1 n'est pas une version publiée par Gadia. Son origine n'est pas vérifiée."
-    checked="$checked $1"
+    checked=$checked$'\n'"$1 $1"
     return 0
   fi
   digest=$(docker image inspect "$1" --format '{{range .RepoDigests}}{{println .}}{{end}}' | grep "^$OFFICIAL_IMAGE@sha256:" | head -1) || digest=''
@@ -42,7 +46,7 @@ get_image() {
     }
   fi
   image_name=$digest
-  checked="$checked $1 $digest"
+  checked=$checked$'\n'"$1 $digest"$'\n'"$digest $digest"
 }
 
 # check_signature <image with its digest> <version>: leaves the cause of a
@@ -66,7 +70,7 @@ check_signature() {
   else
     case "$output" in
       *"no signatures found"* | *"no matching"*) ;;
-      *"dial tcp"* | *"TUF remote"* | *"tuf: failed"* | *[Tt]imeout* | *"deadline exceeded"* | *"connection re"* | *"x509: "* | *TOOMANYREQUESTS* | *"Too Many Requests"* | *"Service Unavailable"* | *"Bad Gateway"*)
+      *'Get "https://'* | *"dial tcp"* | *"TUF remote"* | *"tuf: failed"* | *[Tt]imeout* | *"deadline exceeded"* | *"connection re"* | *"x509: "* | *TOOMANYREQUESTS* | *"Too Many Requests"* | *"Service Unavailable"* | *"Bad Gateway"*)
         signature_error=$unreachable
         ;;
       *) signature_error="$signature_error Détail : $(printf '%s\n' "$output" | grep '^Error' | head -1 | cut -c1-300)" ;;
