@@ -2,7 +2,7 @@
 
 Le chart `helm/gadia` installe **une** instance, pour un établissement, dans son namespace. Il faut Kubernetes 1.32 ou plus, Helm 3 ou 4, une base PostgreSQL 18, et un Gateway ou un Ingress avec son certificat.
 
-Le chart n'est pas encore publié : l'installer depuis ce dépôt. **Ne pas y mettre de vraies données pour l'instant.**
+> **La version 0.1.0 sert à essayer l'installation. Ne pas y mettre de vraies données d'élèves.**
 
 ## Installer
 
@@ -12,7 +12,7 @@ Le chart n'est pas encore publié : l'installer depuis ce dépôt. **Ne pas y me
 ```bash
 kubectl create namespace lycee
 (umask 077
- docker run --rm --log-driver none ghcr.io/gadiaapp/gadia:VERSION keys | grep -v '^DB_PASSWORD=' > lycee.env
+ docker run --rm --log-driver none ghcr.io/gadiaapp/gadia:0.1.0 keys | grep -v '^DB_PASSWORD=' > lycee.env
  cat >> lycee.env <<END
 DB_HOST=postgres.exemple.fr
 DB_USER=lycee
@@ -38,10 +38,19 @@ backup:
 ```
 
 ```bash
-helm upgrade --install gadia helm/gadia -n lycee -f lycee.yaml --wait --timeout 10m
+helm upgrade --install gadia oci://ghcr.io/gadiaapp/charts/gadia --version 0.1.0 \
+  -n lycee -f lycee.yaml --wait --timeout 10m
 ```
 
 [`values.yaml`](gadia/values.yaml) explique chaque réglage. Un réglage inconnu ou faux est refusé avant l'envoi. Après un changement dans un `Secret` : `kubectl -n lycee rollout restart deployment gadia`.
+
+Le chart désigne l'image exacte de sa version. Vérifier la signature du chart suffit donc pour les deux, avec [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) :
+
+```bash
+cosign verify ghcr.io/gadiaapp/charts/gadia:0.1.0 \
+  --certificate-identity https://github.com/GadiaApp/gadia-deploy/.github/workflows/release.yml@refs/tags/v0.1.0 \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
 
 ### À savoir
 
@@ -81,7 +90,7 @@ Avec `storage.disk=s3`, seule la base est sauvegardée : protéger les fichiers 
 ## Mettre à jour
 
 1. Sauvegarder, et attendre la fin.
-2. `helm upgrade` avec la nouvelle version, `--wait` et un délai assez long pour la migration.
+2. `helm upgrade` avec la nouvelle `--version`, `--wait` et un délai assez long pour la migration.
 
 L'ancienne version s'arrête entièrement avant la migration : l'instance est indisponible quelques secondes à quelques minutes.
 
@@ -93,7 +102,7 @@ L'ancienne version s'arrête entièrement avant la migration : l'instance est in
 2. Désinstaller : `helm -n lycee uninstall gadia --wait`. La base et le volume restent.
 3. Créer une nouvelle base vide, et une nouvelle demande de volume, par exemple `gadia-files-2`.
 4. Mettre la nouvelle base dans le `Secret` (`DB_DATABASE`).
-5. Installer l'ancienne version avec `--set storage.existingClaim=gadia-files-2 --set-string restore.snapshot=<identifiant>`.
+5. Installer l'ancienne `--version` avec `--set storage.existingClaim=gadia-files-2 --set-string restore.snapshot=<identifiant>`.
 
 Supprimer l'ancienne base et l'ancien volume seulement après vérification.
 
