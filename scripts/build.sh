@@ -30,7 +30,7 @@ case "${1:-}" in
     api_commit=$(commit api)
     frontend_commit=$(commit frontend)
     api="https://github.com/GadiaApp/gadia-api.git#$api_commit"
-    frontend="https://github.com/GadiaApp/gadia.git#$frontend_commit"
+    frontend="https://github.com/GadiaApp/gadia-front.git#$frontend_commit"
     ;;
   --local)
     sources=$(mktemp -d)
