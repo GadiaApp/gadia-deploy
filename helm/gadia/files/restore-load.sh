@@ -1,6 +1,7 @@
 # shellcheck shell=sh disable=SC1010,SC1091,SC2034,SC2154
 # Run with the image of PostgreSQL: everything in one transaction, with the
-# comment that restore-check.sh reads
+# comment that restore-check.sh reads. The sessions and the links of the backup
+# are removed, as cli/restore.sh does.
 set -eu
 if [ "$(cat /work/state)" = "done" ]; then exit 0; fi
 fail() {
@@ -19,6 +20,18 @@ fi
 echo "Chargement de la base…"
 # First entirely written: a cut script would be taken for a complete one
 pg_restore --no-owner --no-privileges --no-comments -f /work/database.sql /backup/database.dump || fail "la base de la sauvegarde est illisible."
+cat >>/work/database.sql <<'END'
+do $$
+declare
+  name text;
+begin
+  foreach name in array array['unfinished_sign_ins', 'password_resets', 'email_checks', 'sessions'] loop
+    if to_regclass('public.' || name) is not null then
+      execute format('delete from public.%I', name);
+    end if;
+  end loop;
+end $$;
+END
 cat >>/work/database.sql <<END
 select format('comment on database %I is %L', current_database(), 'gadia-restore:$SNAPSHOT') \gexec
 END

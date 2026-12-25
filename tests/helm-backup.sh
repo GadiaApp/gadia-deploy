@@ -39,6 +39,10 @@ backup_secret "$ns" "$repository"
 deploy "$ns" "${options[@]}" || fail "the installation should succeed"
 db "$ns" "create table proof as select 'kept' as value; alter table proof owner to \"$ns\""
 kubectl -n "$ns" exec deploy/gadia -c web -- sh -c 'mkdir -p /data/files/a; echo kept >/data/files/a/proof'
+kubectl -n "$ns" exec deploy/gadia -c web -- node /app/ace.js admin:create --first-name=Jade --last-name=Brun >"$work/out" 2>&1 ||
+  fail "an administrator should be created"
+grep -q "Login: jade.brun" "$work/out" || fail "the login should be shown"
+db "$ns" "insert into password_resets (token_hash, account_id, expires_at, created_at) select 'proof', id, now() + interval '1 day', now() from accounts"
 
 echo "1. The first backup, in the format of Compose"
 [ "$(kubectl -n "$ns" get cronjob gadia-backup -o jsonpath='{.spec.schedule} {.spec.timeZone} {.spec.concurrencyPolicy}')" = "30 3 * * * Europe/Paris Forbid" ] || fail "it should run every night"
@@ -125,6 +129,8 @@ END
 kubectl -n "$ns" patch secret gadia -p "{\"stringData\":{\"DB_DATABASE\":\"$ns-2\"}}" >/dev/null
 deploy "$ns" "${options[@]}" --set storage.existingClaim=second --set-string "restore.snapshot=$id" || fail "the chosen backup should be restored"
 [ "$(admin_sql "select value from proof" "$ns-2")" = kept ] || fail "the data should be the one of the chosen backup"
+[ "$(admin_sql "select (select count(*) from accounts) || ' ' || (select count(*) from password_resets)" "$ns-2")" = "1 0" ] ||
+  fail "the accounts should be kept, without the links already sent"
 [ "$(kubectl -n "$ns" exec deploy/gadia -c web -- cat /data/files/a/proof)" = kept ] || fail "the files should be there"
 
 echo "8. No secret is shown"

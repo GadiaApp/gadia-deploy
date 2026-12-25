@@ -14,7 +14,7 @@ content() {
   docker run --rm -v "${GADIA_PROJECT}_files:/data" --entrypoint sh "$restic" -c \
     'cd /data/files && find . -type f ! -name ".health*" -exec sha256sum {} + | sort && find . ! -name ".health*" -exec stat -c "%n %a %u %g" {} + | sort'
 }
-secrets() { grep -E '^(APP_KEY|MFA_KEY_BASE64|JWT_[A-Z_0-9]+|DB_PASSWORD)=' "$env" | sort; }
+secrets() { grep -E '^(APP_KEY|MFA_KEY_BASE64|DB_PASSWORD)=' "$env" | sort; }
 ready() { curl -fsS -o /dev/null "http://127.0.0.1:$GADIA_LOCAL_PORT/api/health/ready"; }
 repository() { docker run --rm -v "$work/backups:/repo" --entrypoint sh "$restic" -c 'find /repo -type f | sort | xargs sha256sum | sha256sum'; }
 destroy() {
@@ -28,7 +28,14 @@ sql "create table proof as select g as id, md5(g::text) as value from generate_s
 in_files 'mkdir -p files/files; echo "the content" >files/files/proof; chmod 600 files/files/proof; echo "é" >"files/files/un nom à part"'
 echo "services: { web: { environment: { PROOF: kept } } }" >"$GADIA_DIR/compose.override.yml"
 gadia start || fail "start"
+new_admin Jade Brun || fail "an administrator should be created"
+never_used=$login unused_code=$code
+printf '%s\n' oui Karim Picard | gadia admin || fail "an administrator should be created"
+open_session "$(shown Identifiant)" "$(shown Code)" || fail "the account should be opened"
+[ "$(session_status)" = 200 ] || fail "the session should be open"
+sql "insert into password_resets (token_hash, account_id, expires_at, created_at) select 'proof', id, now() + interval '1 day', now() from accounts limit 1"
 gadia backup --to "$work/backups" --yes || fail "the backup should succeed"
+[ "$(session_status)" = 200 ] || fail "a backup should not close the sessions"
 content >"$work/content"
 secrets >"$work/secrets"
 former=$(sed -n 's/^GADIA_SERVER=//p' "$GADIA_DIR/backup.env")
@@ -45,6 +52,12 @@ RESTIC_PASSWORD=$(printf '%s' "$key" | tr '[:upper:]' '[:lower:]' | tr -d -) gad
 ready || fail "Gadia should answer"
 content | diff "$work/content" - || fail "the data should be the same"
 secrets | diff "$work/secrets" - || fail "the secrets should be the same"
+[ "$(session_status)" = 401 ] || fail "a session of the backup should be closed"
+[ "$(sql "select (select count(*) from sessions) + (select count(*) from password_resets) + (select count(*) from email_checks) + (select count(*) from unfinished_sign_ins)")" = 0 ] ||
+  fail "the sessions and the links of the backup should be removed"
+kept=$cookies
+open_session "$never_used" "$unused_code" || fail "a printed code that was not used should still work"
+cookies=$kept
 [ "$(docker exec "$GADIA_PROJECT-web-1" printenv PROOF)" = kept ] || fail "the changes of Compose should be kept"
 [ "$(mode "$env")" = 600 ] || fail "gadia.env should be private"
 grep -q "gadia backup --to" "$work/out" || fail "the command should say that backups are not set"

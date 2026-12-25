@@ -376,6 +376,24 @@ fetch_backup() {
     die "les réglages de la sauvegarde n'ont pas pu être lus."
 }
 
+# A backup may be old, or come from another server: nobody stays signed in, and
+# no link already sent works. The backups made before the accounts do not have
+# these tables. Same list in helm/gadia/files/restore-load.sh.
+close_sessions() {
+  database psql -qU gadia -d gadia_restored -v ON_ERROR_STOP=1 -1 <<'END'
+do $$
+declare
+  name text;
+begin
+  foreach name in array array['unfinished_sign_ins', 'password_resets', 'email_checks', 'sessions'] loop
+    if to_regclass('public.' || name) is not null then
+      execute format('delete from public.%I', name);
+    end if;
+  end loop;
+end $$;
+END
+}
+
 load_backup() {
   compose up -d --wait --wait-timeout "$TIMEOUT" db || die "la base de données ne démarre pas. La cause est dans : gadia logs db"
   forget_restored
@@ -389,6 +407,7 @@ load_backup() {
   helper 'cat /backup/database.dump' |
     database pg_restore -U gadia -d gadia_restored --exit-on-error --single-transaction --no-owner ||
     die "la base de la sauvegarde n'a pas pu être chargée."
+  close_sessions || die "les sessions de la sauvegarde n'ont pas pu être fermées."
   if [ "$storage" = s3 ]; then return 0; fi
   restic_options=(-v "${PROJECT}_files:/backup/data")
   restic_try restore "$snapshot:/backup/data/files" --no-lock --target /backup/data/files.restored ||
