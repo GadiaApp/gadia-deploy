@@ -46,7 +46,7 @@ new_instance() {
   admin_sql "create role \"$name\" login password '$password'"
   admin_sql "create database \"$name\" owner \"$name\""
   docker run --rm --network none "$image" keys | grep -v '^DB_PASSWORD=' >"$work/$name.env"
-  if [ -n "${2:-}" ]; then grep -E '^(APP_KEY|MFA_KEY|JWT_)' "$2" >"$work/$name.env"; fi
+  if [ -n "${2:-}" ]; then grep -E '^(APP_KEY|MFA_KEY)' "$2" >"$work/$name.env"; fi
   cat >>"$work/$name.env" <<END
 DB_HOST=database.services.svc.cluster.local
 DB_USER=$name

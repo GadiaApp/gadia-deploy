@@ -22,7 +22,7 @@ manifest() { jq -r "$1" /backup/manifest.json; }
   die "la sauvegarde est abîmée : la base ne correspond pas à son empreinte."
 [ "$(manifest .storage)" = "$STORAGE" ] ||
   die "les fichiers de cette sauvegarde sont dans un autre stockage ($(manifest .storage)). Réglez storage.disk de la même façon."
-for name in APP_KEY MFA_KEY_BASE64 JWT_PRIVATE_KEY_BASE64; do
+for name in APP_KEY MFA_KEY_BASE64; do
   # Never given as an argument, which other processes could read
   value=$(printenv "$name") || value=
   grep -qxF -f - /backup/config/gadia.env <<END || die "les secrets de cette instance ne sont pas ceux de la sauvegarde ($name) : ses données seraient illisibles. Reprenez-les de config/gadia.env."

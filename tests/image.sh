@@ -66,19 +66,11 @@ echo "0. The image creates the secrets"
 keys() { docker run --rm --network none --read-only --cap-drop ALL "$image" keys; }
 keys >"$work/keys" || fail "the keys should be created"
 [ "$(cut -d= -f1 "$work/keys" | tr '\n' ' ')" = \
-  "APP_KEY MFA_KEY_BASE64 JWT_PRIVATE_KEY_BASE64 JWT_PUBLIC_KEY_BASE64 DB_PASSWORD " ] ||
-  fail "the five names should be printed"
+  "APP_KEY MFA_KEY_BASE64 DB_PASSWORD " ] ||
+  fail "the three names should be printed"
 if grep -q "[\$\"' ]" "$work/keys"; then fail "a value would need quotes"; fi
 keys >"$work/other"
-[ "$(sort -u "$work/keys" "$work/other" | wc -l)" -eq 10 ] || fail "the keys should differ each time"
-# The public key must be the one of the private key
-docker run --rm --env-file "$work/keys" --entrypoint node "$image" -e '
-  const { createPrivateKey, createPublicKey } = require("node:crypto")
-  const pem = (name) => Buffer.from(process.env[name], "base64").toString()
-  const spki = { type: "spki", format: "pem" }
-  const derived = createPublicKey(createPrivateKey(pem("JWT_PRIVATE_KEY_BASE64"))).export(spki)
-  process.exit(derived === pem("JWT_PUBLIC_KEY_BASE64") ? 0 : 1)
-' || fail "the JWT keys should be a pair"
+[ "$(sort -u "$work/keys" "$work/other" | wc -l)" -eq 6 ] || fail "the keys should differ each time"
 cat "$work/keys" >>"$work/env"
 
 docker run --rm --network none --entrypoint tar "$image" -C /usr/local/share/gadia -cf - . | (mkdir "$work/program" && tar -C "$work/program" -xf -)
