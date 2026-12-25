@@ -56,7 +56,7 @@ need_web() {
 # used their code yet
 has_admin() {
   ask_ace admin:list || explain_ace
-  printf '%s\n' "$output" | grep -qE ' (active|pending)$'
+  grep -qE ' (active|pending)$' <<<"$output"
 }
 
 create_admin() {
@@ -124,7 +124,7 @@ report_admins() {
     report OK Administrateur "$active comptes actifs"
   elif [ "$active" = 1 ]; then
     report Attention Administrateur "il n'y en a qu'un" "Nommez-en un autre dans Gadia, au cas où il s'absente."
-  elif printf '%s\n' "$output" | grep -qE ' pending$'; then
+  elif grep -qE ' pending$' <<<"$output"; then
     report Attention Administrateur "il n'a pas encore choisi son mot de passe" "Pour un autre code : gadia admin --code <identifiant>"
   else
     report Problème Administrateur "il n'y en a aucun" "Lancez : gadia admin"

@@ -57,12 +57,15 @@ restic_in() {
     -e RESTIC_REPOSITORY=/repo -v "$folder:/repo" "$restic" --no-cache "$@"
 }
 
-# With HTTPS by a proxy: what the browser of a person sends through it
+# What the browser of a person sends, through a proxy by default. A test that
+# lets Caddy answer changes $entrance.
+entrance=
 request() {
   local path=$1
   shift
   curl -sS -H "Host: $domain" -H "Origin: https://$domain" -H 'X-Forwarded-Proto: https' \
-    -H 'Content-Type: application/json' "$@" "http://127.0.0.1:$GADIA_LOCAL_PORT/api/$path"
+    -H 'Content-Type: application/json' -k --resolve "$domain:$GADIA_HTTPS_PORT:127.0.0.1" \
+    "$@" "${entrance:-http://127.0.0.1:$GADIA_LOCAL_PORT}/api/$path"
 }
 
 # open_session <login> <code>: chooses a password, and leaves the cookies in $cookies

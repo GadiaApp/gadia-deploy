@@ -135,7 +135,7 @@ unlock_repository() {
   locks=$(restic_run list locks --no-lock 2>/dev/null) || return 0
   [ -n "$locks" ] || return 0
   for lock in $locks; do
-    restic_run cat lock "$lock" --no-lock 2>/dev/null | grep -q "\"hostname\": *\"$(backup_setting GADIA_SERVER)\"" || mine=''
+    grep -q "\"hostname\": *\"$(backup_setting GADIA_SERVER)\"" < <(restic_run cat lock "$lock" --no-lock 2>/dev/null) || mine=''
   done
   if [ -n "$mine" ]; then restic_try unlock --remove-all || true; else restic_try unlock || true; fi
 }

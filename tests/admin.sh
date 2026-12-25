@@ -18,7 +18,7 @@ echo "1. The installation offers to name an administrator"
 printf '%s\n' "$domain" 3 "" oui "Marie-Hélène" "D'Arcy Le Goff" | gadia install --image "$image" ||
   fail "the installation should succeed"
 login=$(shown Identifiant) code=$(shown Code)
-[ -n "$login" ] && [ -n "$code" ] || fail "a login and a code should be shown"
+[[ -n $login && -n $code ]] || fail "a login and a code should be shown"
 grep -q "https://$domain/activation" "$work/out" || fail "the address should be shown"
 doctor_says "Attention *Administrateur.*pas encore choisi"
 

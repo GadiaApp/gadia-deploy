@@ -52,15 +52,23 @@ if answers smtp 2 "" gadia "$password" gadia@lycee.example refused@example.org |
 grep -q "destinataire" "$work/out" || fail "the reason should be given"
 unchanged
 
+mkdir "$work/broken"
+printf '#!/bin/sh\nexit 1\n' >"$work/broken/mv"
+chmod +x "$work/broken/mv"
+if answers smtp 2 "" gadia "$password" gadia@lycee.example paul@example.org | PATH=$work/broken:$PATH gadia mail; then fail "a failed writing should stop"; fi
+grep -q "n'ont pas pu être écrits" "$work/out" || fail "the reason should be given"
+[ -z "$(find "$GADIA_DIR" -name "gadia.env?*")" ] || fail "no copy of the secrets should be left"
+unchanged
+
 echo "2. Settings that work are saved"
 answers "https://smtp" smtp 2 99999 465 gadia "$password" "Gadia" gadia@lycee.example paul@example.org | gadia mail ||
   fail "the settings should be accepted"
-received | grep -q "confirme que Gadia peut envoyer" || fail "a message should be received"
+grep -q "confirme que Gadia peut envoyer" < <(received) || fail "a message should be received"
 [ "$(sed -n 's/^SMTP_PASSWORD=//p' "$env")" = "$password" ] || fail "the password should be written as it is"
 [ "$(docker exec "$GADIA_PROJECT-worker-1" printenv SMTP_PASSWORD)" = "$password" ] ||
   fail "the worker should receive the password as it is"
 [ "$(mode "$env")" = 600 ] || fail "the settings should stay private"
-request school | grep -q '"canSendMail":true' || fail "Gadia should send mail"
+grep -q '"canSendMail":true' < <(request school) || fail "Gadia should send mail"
 if grep -qF -- "$password" "$work/out"; then fail "the password should not be shown"; fi
 doctor_says "OK *E-mail.*smtp"
 
@@ -81,7 +89,7 @@ refused "ne répond pas" mail --test zoe@example.org
 echo "5. Mail can be turned off"
 gadia mail --off || fail "mail should be turned off"
 [ -z "$(settings)" ] || fail "no setting should be left"
-request school | grep -q '"canSendMail":false' || fail "Gadia should not send mail any more"
+grep -q '"canSendMail":false' < <(request school) || fail "Gadia should not send mail any more"
 diff <(sort "$work/before") <(sort "$env") || fail "the other settings should remain"
 refused "option inconnue" mail --unknown
 

@@ -28,6 +28,9 @@ write kept
 echo "services: { web: { environment: { PROOF: kept } } }" >"$GADIA_DIR/compose.override.yml"
 installed start || fail "start"
 secrets >"$work/secrets"
+entrance=https://$domain:$GADIA_HTTPS_PORT
+new_admin Jade Brun || fail "an administrator should be created"
+open_session "$login" "$code" || fail "the account should be opened"
 
 ready() { curl -kfsS -o /dev/null --resolve "$domain:$GADIA_HTTPS_PORT:127.0.0.1" "https://$domain:$GADIA_HTTPS_PORT/api/health/ready"; }
 
@@ -63,6 +66,7 @@ gadia update --yes --image "$new" || { touch "$work/done"; fail "the update shou
 touch "$work/done"
 wait
 ready || fail "Gadia should answer"
+[ "$(session_status)" = 200 ] || fail "nobody should be signed out"
 [ "$(image_setting)" = "$new" ] || fail "the new version should be used"
 gadia status || fail "status"
 grep -q "Version : 1000.2.0" "$work/out" || fail "status should show the new version"
@@ -90,6 +94,7 @@ next_version 1000.3.0 "gadia-worker:$$" 'RUN sed -i "s|exec node ace.js worker|e
 if gadia update --yes --skip-backup --image "gadia-worker:$$"; then fail "the update should fail"; fi
 ready || fail "Gadia should answer"
 [ "$(image_setting)" = "$new" ] || fail "the former version should be used"
+[ "$(session_status)" = 200 ] || fail "nobody should be signed out by the way back"
 if docker exec "$GADIA_PROJECT-caddy-1" grep -q '^# 1000.3.0$' /etc/caddy/common.caddy; then fail "Caddy should have the former files"; fi
 [ "$(value)" = kept ] || fail "the data should be kept"
 clean

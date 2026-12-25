@@ -103,9 +103,11 @@ ask_account() {
 save_mail() {
   (
     umask 077
-    { awk 1 "$ENV_FILE" | grep -Ev "^($MAIL_NAMES)=" && printf '%s' "$1"; } >"$ENV_FILE.mail"
-  ) && flush "$ENV_FILE.mail" && mv "$ENV_FILE.mail" "$ENV_FILE" ||
-    die "les réglages n'ont pas pu être écrits dans $ENV_FILE."
+    new=$ENV_FILE.new
+    trap 'rm -f "$new"' EXIT
+    { awk 1 "$ENV_FILE" | grep -Ev "^($MAIL_NAMES)=" && printf '%s' "$1"; } >"$new" &&
+      flush "$new" && mv "$new" "$ENV_FILE"
+  ) || die "les réglages n'ont pas pu être écrits dans $ENV_FILE."
   compose up -d --wait --wait-timeout "$TIMEOUT" --no-deps worker web || not_started
 }
 

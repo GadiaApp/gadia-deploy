@@ -169,7 +169,12 @@ La commande demande la clé de récupération et la sauvegarde à reprendre. Ell
 
 Sur un serveur où Gadia fonctionne déjà, `sudo gadia restore` remplace ses données, après confirmation. Gadia reste disponible pendant le chargement et s'arrête seulement à la fin. En cas d'échec, les données précédentes reviennent. Après une coupure de courant, `gadia start` termine ou annule la restauration ; `gadia restore --cancel` revient aux données précédentes.
 
-Après une restauration, tout le monde doit se reconnecter, et les liens envoyés par e-mail ne marchent plus. Les codes imprimés qui n'ont pas servi restent valables.
+Après une restauration, tout le monde doit se reconnecter, et les liens envoyés par e-mail ne marchent plus. Les codes imprimés qui n'avaient pas servi au moment de la sauvegarde restent valables.
+
+Tout ce qui a changé depuis la sauvegarde est perdu, y compris ce qui protège les comptes. Refaites donc ce qui a été fait entre-temps :
+
+- un compte désactivé, un rôle retiré ou une adresse de récupération retirée reviennent ;
+- une personne qui a utilisé sa feuille depuis la sauvegarde a de nouveau besoin d'elle, et le code de cette feuille marche encore. Si la feuille a pu être perdue, donnez un nouveau code : il annule l'ancien.
 
 Sans question (`--yes`), la clé est lue dans la variable `RESTIC_PASSWORD`.
 
