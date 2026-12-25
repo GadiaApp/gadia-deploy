@@ -31,11 +31,13 @@ key=$(sed -n 's/^RESTIC_PASSWORD=//p' "$GADIA_DIR/backup.env")
 server=$(sed -n 's/^GADIA_SERVER=//p' "$GADIA_DIR/backup.env")
 options=(--set networkPolicy.egressPorts="{8333}" --set backup.secretName=backup --set restore.snapshot=latest --set "backup.replaces=$server")
 
-# refused_restore <expected message>: and the database keeps its content
+# refused_restore <expected message>: and the database keeps its content. The
+# log of a container that has just restarted is empty: the former one is read too.
 refused_restore() {
   if deploy "$ns" "${options[@]}" --timeout 20s; then fail "the restoration should be refused"; fi
   for step in check files load; do
     kubectl -n "$ns" logs -l app.kubernetes.io/component=app -c "restore-$step" 2>/dev/null || true
+    kubectl -n "$ns" logs -l app.kubernetes.io/component=app -c "restore-$step" --previous 2>/dev/null || true
   done >"$work/out"
   grep -q "$1" "$work/out" || fail "the message should mention: $1"
 }
