@@ -16,7 +16,7 @@ finish() {
   $on_finish >/dev/null 2>&1 || true
   docker ps -aq --filter "label=com.docker.compose.project=$GADIA_PROJECT" | xargs docker rm -fv >/dev/null 2>&1 || true
   docker ps -aq --filter "label=net.gadia.tool=$GADIA_PROJECT" | xargs docker rm -fv >/dev/null 2>&1 || true
-  for name in busy s3 sftp registry list; do docker rm -fv "$GADIA_PROJECT-$name" >/dev/null 2>&1 || true; done
+  for name in busy s3 sftp smtp registry list; do docker rm -fv "$GADIA_PROJECT-$name" >/dev/null 2>&1 || true; done
   for kind in volume network; do
     docker $kind ls -q --filter "label=com.docker.compose.project=$GADIA_PROJECT" | xargs docker $kind rm >/dev/null 2>&1 || true
   done
@@ -55,4 +55,34 @@ restic_in() {
   shift
   docker run --rm --network none -e RESTIC_PASSWORD="$(sed -n 's/^RESTIC_PASSWORD=//p' "$GADIA_DIR/backup.env")" \
     -e RESTIC_REPOSITORY=/repo -v "$folder:/repo" "$restic" --no-cache "$@"
+}
+
+# What the browser of a person sends, through a proxy by default. A test that
+# lets Caddy answer changes $entrance.
+entrance=
+request() {
+  local path=$1
+  shift
+  curl -sS -H "Host: $domain" -H "Origin: https://$domain" -H 'X-Forwarded-Proto: https' \
+    -H 'Content-Type: application/json' -k --resolve "$domain:$GADIA_HTTPS_PORT:127.0.0.1" \
+    "$@" "${entrance:-http://127.0.0.1:$GADIA_LOCAL_PORT}/api/$path"
+}
+
+# open_session <login> <code>: chooses a password, and leaves the cookies in $cookies
+open_session() {
+  request auth/activation -f -D "$work/headers" -o "$work/session" \
+    -d "{\"login\":\"$1\",\"code\":\"$2\",\"password\":\"une phrase assez courte\"}" || return 1
+  cookies=$(tr -d '\r' <"$work/headers" | grep -i '^set-cookie:' | cut -d' ' -f2 | tr '\n' ' ')
+}
+
+session_status() { request auth/session -o /dev/null -w '%{http_code}' -H "Cookie: $cookies"; }
+
+# shown <Identifiant|Code>: what the last command gave
+shown() { sed -n "s/^  $1 *: //p" "$work/out"; }
+
+# new_admin <first name> <last name>: leaves its login and its code
+new_admin() {
+  printf '%s\n' "$1" "$2" | gadia admin || return 1
+  login=$(shown Identifiant) code=$(shown Code)
+  [ -n "$login" ] && [ -n "$code" ]
 }

@@ -83,9 +83,11 @@ END
 # visit <url> [header value]: prints the status, the location and the body
 visit() {
   dc exec -T visitor node -e '
-    const [url, forwarded] = process.argv.slice(1)
-    const headers = forwarded ? { "x-forwarded-for": forwarded } : {}
-    fetch(url, { redirect: "manual", headers, signal: AbortSignal.timeout(5000) }).then(async (r) =>
+    const [url, forwarded, body] = process.argv.slice(1)
+    const headers = { "content-type": "application/json" }
+    if (forwarded) headers["x-forwarded-for"] = forwarded
+    const method = body ? "POST" : "GET"
+    fetch(url, { redirect: "manual", method, body, headers, signal: AbortSignal.timeout(5000) }).then(async (r) =>
       console.log(r.status, r.headers.get("location") ?? "-", r.headers.get("strict-transport-security") ?? "-", await r.text())
     )' "$@" 2>/dev/null || true
 }
@@ -141,8 +143,9 @@ echo "2. Plain HTTP leads to HTTPS"
 grep -q "^30[18] https://$domain/eleve" <<<"$(visit "http://$domain/eleve")" || fail "HTTP should be redirected"
 
 echo "3. The address of the visitor is known, and cannot be forged"
-visit "https://$domain/api?from=visitor" 203.0.113.9 >/dev/null
-address=$(sql "select meta->>'ip' from audit_logs where meta->>'query' like '%visitor%'")
+wrong='{"login":"nobody.here","password":"wrong"}'
+grep -q "^401" <<<"$(visit "https://$domain/api/auth/login" 203.0.113.9 "$wrong")" || fail "the sign-in should be refused"
+address=$(sql "select address from security_events")
 network=$(docker inspect "$(dc ps -q visitor)" --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}')
 [ "$address" = "${network%.*}.0" ] || fail "the address should be ${network%.*}.0, not $address"
 
@@ -178,7 +181,7 @@ if [ "${RESTART_DOCKER:-}" = 1 ]; then
   dc start visitor >/dev/null 2>&1
   wait_ready
   [ "$(dc exec -T web cat /data/files/kept)" = kept ] || fail "the files should remain"
-  [ "$(sql 'select count(*) > 0 from audit_logs')" = t ] || fail "the data should remain"
+  [ "$(sql 'select count(*) > 0 from security_events')" = t ] || fail "the data should remain"
 fi
 
 echo "8. A certificate given by the school is used"
@@ -196,8 +199,9 @@ dc up -d --wait --remove-orphans >"$work/log" 2>&1 || { cat "$work/log"; fail "t
 [ "$(published)" = "127.0.0.1:13333>3333/tcp " ] || fail "unexpected ports: $(published)"
 curl -fsS -o /dev/null http://127.0.0.1:13333/api/health/ready || fail "the local port should answer"
 # The existing proxy adds the real address after the one made up by a pupil
-curl -fsS -o /dev/null -H "X-Forwarded-For: 9.9.9.9, 192.168.1.10" "http://127.0.0.1:13333/api?from=pupil"
-address=$(sql "select meta->>'ip' from audit_logs where meta->>'query' like '%pupil%'")
+curl -sS -o /dev/null -H "X-Forwarded-For: 9.9.9.9, 192.168.1.10" -H "Content-Type: application/json" \
+  -d "$wrong" http://127.0.0.1:13333/api/auth/login
+address=$(sql "select address from security_events order by created_at desc limit 1")
 [ "$address" = 192.168.1.0 ] || fail "the made-up address should be ignored, not $address"
 
 echo "OK"

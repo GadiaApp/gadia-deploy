@@ -47,8 +47,8 @@ refused_restore "secrets"
 [ "$(db "$ns" "select count(*) from pg_tables where schemaname = 'public'")" = 0 ] || fail "nothing should be loaded"
 helm -n "$ns" uninstall gadia --wait >/dev/null
 kubectl -n "$ns" delete secret gadia >/dev/null
-grep -vE '^(APP_KEY|MFA_KEY|JWT_)' "$work/$ns.env" >"$work/other" || true
-{ grep -E '^(APP_KEY|MFA_KEY|JWT_)' "$env"; cat "$work/other"; } >"$work/$ns.env"
+grep -vE '^(APP_KEY|MFA_KEY)' "$work/$ns.env" >"$work/other" || true
+{ grep -E '^(APP_KEY|MFA_KEY)' "$env"; cat "$work/other"; } >"$work/$ns.env"
 kubectl -n "$ns" create secret generic gadia --from-env-file="$work/$ns.env" >/dev/null
 db "$ns" "create table mine (); alter table mine owner to \"$ns\""
 refused_restore "déjà des données"

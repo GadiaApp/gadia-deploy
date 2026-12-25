@@ -54,6 +54,35 @@ cosign verify ghcr.io/gadiaapp/charts/gadia:0.1.0 \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
+### Le premier administrateur
+
+```bash
+kubectl -n lycee exec deploy/gadia -c web -- \
+  node /app/ace.js admin:create --first-name=Jade --last-name=Brun
+```
+
+La commande affiche un identifiant et un code, à recopier sur `https://<domaine>/activation`. En nommer deux. En cas de problème : `account:code <identifiant>` donne un nouveau code, `account:mfa:remove <identifiant>` retire la double authentification, et `admin:list` montre les administrateurs.
+
+### Les e-mails
+
+Facultatifs. Ajouter au `Secret` de l'application :
+
+```bash
+SMTP_HOST=smtp.exemple.fr
+SMTP_PORT=587
+# starttls, tls (port 465) ou none (sans mot de passe)
+SMTP_SECURITY=starttls
+SMTP_USER=...
+SMTP_PASSWORD=...
+MAIL_FROM=gadia@exemple.fr
+```
+
+Ouvrir aussi le port : `networkPolicy.egressPorts: [443, 587]`. Redémarrer, puis essayer :
+
+```bash
+kubectl -n lycee exec deploy/gadia -c web -- node /app/ace.js mail:check --to=moi@exemple.fr
+```
+
 ### À savoir
 
 - **Base de données** : la liaison est chiffrée et le certificat vérifié. Si une autorité privée l'a signé, ajouter `DB_SSL_CA_BASE64` au `Secret` (`base64 < ca.pem | tr -d '\n'`).

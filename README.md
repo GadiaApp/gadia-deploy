@@ -35,6 +35,43 @@ Ensuite :
 | `gadia update` | Installe une version plus récente |
 | `gadia backup` | Sauvegarde tout de suite, sans arrêter Gadia |
 | `gadia restore` | Remet en place une sauvegarde |
+| `gadia admin` | Crée un administrateur, ou débloque son compte |
+| `gadia mail` | Règle l'envoi des e-mails |
+
+### Le premier administrateur
+
+L'installation propose de le créer. Sinon :
+
+```bash
+sudo gadia admin
+```
+
+La commande demande un prénom et un nom, puis affiche un identifiant et un code. La personne les recopie sur `https://<domaine>/activation`, choisit son mot de passe et ajoute la double authentification. **En nommer deux** : si le seul administrateur part ou perd son téléphone, il faut revenir sur ce serveur.
+
+En cas de problème, sans passer par Gadia :
+
+| Commande | Quand |
+|---|---|
+| `gadia admin --code <identifiant>` | Mot de passe perdu |
+| `gadia admin --remove-second-step <identifiant>` | Téléphone et codes de secours perdus |
+
+### Les e-mails
+
+Ils sont facultatifs. Sans eux, un mot de passe oublié se règle avec un code imprimé par l'établissement. Avec eux, chacun peut enregistrer une adresse de récupération dans « Mon compte », et Gadia prévient quand un compte change.
+
+```bash
+sudo gadia mail
+```
+
+La commande demande le serveur d'envoi, envoie un message d'essai, et n'enregistre rien s'il échoue. `gadia mail --test <adresse>` recommence l'essai, `gadia mail --off` arrête les envois.
+
+Pour ne pas finir dans les indésirables, trois réglages du domaine de l'expéditeur, à demander à celui qui gère les e-mails de l'établissement :
+
+- **SPF** : la liste des serveurs qui ont le droit d'envoyer pour ce domaine.
+- **DKIM** : une signature ajoutée par le serveur d'envoi.
+- **DMARC** : ce que doit faire celui qui reçoit un message sans l'un ni l'autre.
+
+### Les fichiers
 
 Tout se trouve dans `/opt/gadia` :
 
@@ -79,6 +116,7 @@ Gadia télécharge la nouvelle version et fait une sauvegarde sans s'arrêter. L
 
 **Si la nouvelle version ne fonctionne pas, l'ancienne revient seule, avec ses données.** Après une coupure de courant, `gadia start` termine la mise à jour ou l'annule ; `gadia update --cancel` revient à l'ancienne version.
 
+- Personne n'est déconnecté.
 - Il faut assez de place libre pour une copie de la base, plus 1 Go.
 - Certaines versions sont des étapes obligatoires : Gadia les installe l'une après l'autre.
 - Pour revenir plus tard à une version plus ancienne, reprendre une sauvegarde faite avec elle : `gadia restore`.
@@ -131,6 +169,13 @@ La commande demande la clé de récupération et la sauvegarde à reprendre. Ell
 
 Sur un serveur où Gadia fonctionne déjà, `sudo gadia restore` remplace ses données, après confirmation. Gadia reste disponible pendant le chargement et s'arrête seulement à la fin. En cas d'échec, les données précédentes reviennent. Après une coupure de courant, `gadia start` termine ou annule la restauration ; `gadia restore --cancel` revient aux données précédentes.
 
+Après une restauration, tout le monde doit se reconnecter, et les liens envoyés par e-mail ne marchent plus. Les codes imprimés qui n'avaient pas servi au moment de la sauvegarde restent valables.
+
+Tout ce qui a changé depuis la sauvegarde est perdu, y compris ce qui protège les comptes. Refaites donc ce qui a été fait entre-temps :
+
+- un compte désactivé, un rôle retiré ou une adresse de récupération retirée reviennent ;
+- une personne qui a utilisé sa feuille depuis la sauvegarde a de nouveau besoin d'elle, et le code de cette feuille marche encore. Si la feuille a pu être perdue, donnez un nouveau code : il annule l'ancien.
+
 Sans question (`--yes`), la clé est lue dans la variable `RESTIC_PASSWORD`.
 
 ## L'image
@@ -157,7 +202,7 @@ L'image fonctionne sans privilège et en lecture seule. Elle écrit seulement da
 
 Ces réglages sont obligatoires :
 
-`APP_URL`, `APP_KEY`, `MFA_KEY_BASE64`, `JWT_PRIVATE_KEY_BASE64`, `JWT_PUBLIC_KEY_BASE64`, `DB_HOST`, `DB_USER`, `DB_PASSWORD`, `DB_DATABASE`.
+`APP_URL`, `APP_KEY`, `MFA_KEY_BASE64`, `DB_HOST`, `DB_USER`, `DB_PASSWORD`, `DB_DATABASE`.
 
 Le [`.env.example` de l'API](https://github.com/GadiaApp/gadia-api/blob/main/.env.example) explique chaque réglage. Les clés et le mot de passe de la base se créent avec `(umask 077; docker run --rm --log-driver none ghcr.io/gadiaapp/gadia:stable keys > gadia.env)` ; ce fichier doit rester privé. **Ne pas le donner tel quel à l'image** : il est fait pour le développement. L'image fixe déjà `NODE_ENV`, `HOST`, `PORT` et `STORAGE_PATH`, à ne pas changer. Elle propose aussi `TZ=Europe/Paris`, `LOG_LEVEL=info`, `DB_PORT=5432`, `LIMITER_STORE=database` et `STORAGE_DISK=local`.
 
@@ -186,6 +231,8 @@ tests/build.sh             # vérifie ce qui est envoyé à Docker
 tests/compose.sh           # essaie Compose et chaque type de HTTPS
 tests/install.sh           # essaie l'installation
 tests/doctor.sh            # essaie le diagnostic
+tests/admin.sh             # essaie la création des administrateurs
+tests/mail.sh              # essaie le réglage des e-mails
 tests/backup.sh            # essaie la sauvegarde
 tests/destinations.sh      # essaie S3, SFTP et la clé de récupération
 tests/restore.sh           # essaie la restauration

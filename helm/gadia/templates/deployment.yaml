@@ -57,7 +57,7 @@ spec:
           envFrom:
             - secretRef: { name: {{ .Values.restore.secretName | default .Values.backup.secretName | required "restore.secretName, or backup.secretName, is needed to restore" | quote }} }
           env:
-            {{- range list "APP_KEY" "MFA_KEY_BASE64" "JWT_PRIVATE_KEY_BASE64" }}
+            {{- range list "APP_KEY" "MFA_KEY_BASE64" }}
             - { name: {{ . }}, valueFrom: { secretKeyRef: { name: {{ $.Values.secretName | quote }}, key: {{ . }} } } }
             {{- end }}
             - { name: SNAPSHOT, value: {{ .Values.restore.snapshot | quote }} }

@@ -4,11 +4,11 @@
 # Address of Gadia, without https://
 domain: ""
 
-# Secret with APP_KEY, MFA_KEY_BASE64, JWT_PRIVATE_KEY_BASE64 and
-# JWT_PUBLIC_KEY_BASE64 (see "keys" in the README), DB_HOST, DB_USER,
-# DB_PASSWORD, DB_DATABASE, and DB_SSL_CA_BASE64 when the authority of the
-# database is not a public one. With storage.disk=s3, also S3_ACCESS_KEY_ID and
-# S3_SECRET_ACCESS_KEY.
+# Secret with APP_KEY and MFA_KEY_BASE64 (see "keys" in the README), DB_HOST,
+# DB_USER, DB_PASSWORD, DB_DATABASE, and DB_SSL_CA_BASE64 when the authority of
+# the database is not a public one. With storage.disk=s3, also S3_ACCESS_KEY_ID
+# and S3_SECRET_ACCESS_KEY. To send mail, also SMTP_HOST, SMTP_PORT,
+# SMTP_SECURITY, SMTP_USER, SMTP_PASSWORD and MAIL_FROM.
 secretName: ""
 
 image:
@@ -58,7 +58,8 @@ networkPolicy:
   # Who can reach Gadia (NetworkPolicyPeer), by default the namespace of the route.
   # Some Gateways answer from another one, such as envoy-gateway-system.
   from: []
-  # Ports that Gadia can reach, besides DNS and the database: HTTPS for S3
+  # Ports that Gadia can reach, besides DNS and the database: HTTPS for S3.
+  # Add the one of the mail server, such as 587
   egressPorts: [443]
 
 # Every night, to S3, in the same format as "gadia backup"
