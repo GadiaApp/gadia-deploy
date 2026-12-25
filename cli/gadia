@@ -21,7 +21,7 @@ if [ -z "${GADIA_DIR:-}" ]; then
 fi
 PROJECT=${GADIA_PROJECT:-gadia}
 TIMEOUT=${GADIA_TIMEOUT:-120}
-SECRETS=(APP_KEY MFA_KEY_BASE64 JWT_PRIVATE_KEY_BASE64 JWT_PUBLIC_KEY_BASE64 DB_PASSWORD)
+SECRETS=(APP_KEY MFA_KEY_BASE64 DB_PASSWORD)
 ENV_FILE=$GADIA_DIR/gadia.env
 MIN_DISK_KB=$((5 * 1024 * 1024))
 MIN_MEMORY=$((1900 * 1024 * 1024))
@@ -64,6 +64,12 @@ Utilisation : gadia <commande>
             --cancel                   annule une restauration interrompue
             --replace                  remplace les données de ce serveur, ou l'ancien serveur
             --yes                      ne pose aucune question
+  admin     Crée le premier administrateur, avec un code pour choisir son mot de passe
+            --code I                   donne un nouveau code au compte I
+            --remove-second-step I     retire la double authentification du compte I
+  mail      Règle le serveur qui envoie les e-mails, et l'essaie
+            --test A                   envoie un message d'essai à l'adresse A
+            --off                      n'envoie plus d'e-mails
   logs      Affiche les journaux : gadia logs [-f] [web|worker|db|caddy|migrate]
 END
 }
@@ -99,6 +105,10 @@ on_exit() {
 . "$(script_dir)/update.sh"
 # shellcheck source-path=SCRIPTDIR source=signature.sh
 . "$(script_dir)/signature.sh"
+# shellcheck source-path=SCRIPTDIR source=admin.sh
+. "$(script_dir)/admin.sh"
+# shellcheck source-path=SCRIPTDIR source=mail.sh
+. "$(script_dir)/mail.sh"
 
 # setting <name>: value written in gadia.env
 setting() {
@@ -382,7 +392,7 @@ write_settings() (
       say "# conservez-en une copie en lieu sûr. Sans lui, les données sont perdues."
       docker run --rm --network none --log-driver none "$image" keys
     } >"$new"
-    [ "$(grep -Ec '^(APP_KEY|MFA_KEY_BASE64|JWT_PRIVATE_KEY_BASE64|JWT_PUBLIC_KEY_BASE64|DB_PASSWORD)=.' "$new")" -eq ${#SECRETS[@]} ] ||
+    [ "$(grep -Ec '^(APP_KEY|MFA_KEY_BASE64|DB_PASSWORD)=.' "$new")" -eq ${#SECRETS[@]} ] ||
       die "les secrets n'ont pas pu être créés avec l'image $image."
   fi
   ipv6=true
@@ -400,10 +410,11 @@ END
   mv "$new" "$target"
 )
 
+# Without the standard input: it holds the next answers of the person
 is_ready() {
   compose exec -T web node -e '
     fetch("http://127.0.0.1:3333/api/health/ready").then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))
-  ' >/dev/null 2>&1
+  ' >/dev/null 2>&1 </dev/null
 }
 
 not_started() {
@@ -584,6 +595,7 @@ install() {
   elif [ ! -f "$BACKUP_FILE" ]; then
     warn "Gadia n'est pas sauvegardé. Pour choisir où : gadia backup --to <destination>"
   fi
+  offer_admin
 }
 
 logs() {
@@ -667,7 +679,7 @@ certificate() {
       socket.end()
     })
     for (const event of ["error", "timeout"]) socket.on(event, () => process.exit(1))
-  ' "$1" 2>/dev/null
+  ' "$1" 2>/dev/null </dev/null
 }
 
 doctor() {
@@ -752,6 +764,8 @@ doctor() {
   fi
 
   report_backups
+  report_mail
+  report_admins
 
   if [ "$https" = proxy ]; then
     report OK Certificat "géré par votre proxy, non vérifié"
@@ -797,7 +811,7 @@ case "$command" in
     check_docker
     restore "$@"
     ;;
-  start | stop | logs | status | doctor | backup | update)
+  start | stop | logs | status | doctor | backup | update | admin | mail)
     check_docker
     check_installed
     case "$command" in
@@ -820,6 +834,8 @@ case "$command" in
       doctor) doctor ;;
       backup) backup "$@" ;;
       update) update "$@" ;;
+      admin) manage_admins "$@" ;;
+      mail) set_mail "$@" ;;
     esac
     ;;
   help | -h | --help) usage ;;

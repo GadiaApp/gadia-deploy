@@ -38,7 +38,8 @@ self_signed 90
 apply_certificate
 version=$(docker image inspect "$image" --format '{{index .Config.Labels "org.opencontainers.image.version"}}')
 expect 0 status "$version" "https://$domain" "web *en marche" "worker *en marche" "db *en marche" "caddy *en marche"
-expect 1 doctor "Problème *Sauvegardes.*aucune destination" "gadia backup --to"
+expect 1 doctor "Problème *Sauvegardes.*aucune destination" "gadia backup --to" "Problème *Administrateur.*aucun" "OK *E-mail.*non réglé"
+printf '%s\n' Jade Brun | gadia admin || fail "an administrator should be created"
 expect 0 status "Sauvegarde : aucune" "Attention.*sauvegard"
 gadia backup --to "$work/backups" --yes || fail "the backup should succeed"
 expect 0 status "Sauvegarde : .*$(date +%Y)"

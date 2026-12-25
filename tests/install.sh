@@ -21,7 +21,7 @@ chmod +x "$work/bin/docker"
 
 gadia() { PATH="$work/bin:$PATH" "$root/cli/gadia" "$@" >"$work/out" 2>&1; }
 
-secrets() { grep -E '^(APP_KEY|MFA_KEY_BASE64|JWT_[A-Z_0-9]+|DB_PASSWORD)=' "$env" | sort; }
+secrets() { grep -E '^(APP_KEY|MFA_KEY_BASE64|DB_PASSWORD)=' "$env" | sort; }
 answers() {
   curl -ks -o /dev/null -w '%{http_code}' --resolve "$domain:$GADIA_HTTPS_PORT:127.0.0.1" \
     "https://$domain:$GADIA_HTTPS_PORT/api/health/ready"
@@ -91,7 +91,7 @@ echo "2. An interrupted installation can be run again"
 if BREAK_UP=1 gadia install --yes --image "$image" --domain "$domain" "${files[@]}"; then fail "the installation should stop"; fi
 [ "$(mode "$env")" = 600 ] || fail "the settings should be private"
 secrets >"$work/secrets"
-[ "$(wc -l <"$work/secrets")" -eq 5 ] || fail "five secrets should be written"
+[ "$(wc -l <"$work/secrets")" -eq 3 ] || fail "three secrets should be written"
 gadia install --yes --image "$image" --domain "$domain" "${files[@]}" || fail "the installation should succeed"
 cat "$work/out" >>"$work/all"
 [ "$(answers)" = 200 ] || fail "Gadia should answer"
@@ -149,7 +149,8 @@ gadia start || fail "start"
   fail "the proxies of the settings should be used"
 
 echo "7. Questions can be answered with the keyboard"
-printf '%s\n' "http://bad" "Lycee.Example.com" "3" "relative/folder" "" | gadia install --image "$image" || fail "the answers should be accepted"
+printf '%s\n' "http://bad" "Lycee.Example.com" "3" "relative/folder" "" non | gadia install --image "$image" || fail "the answers should be accepted"
+grep -q "gadia admin" "$work/out" || fail "the command that creates an administrator should be given"
 grep -q "destination n'est pas valide" "$work/out" || fail "a bad destination should be asked again"
 cat "$work/out" >>"$work/all"
 grep -q "^GADIA_DOMAIN=lycee.example.com$" "$env" || fail "the domain should change"
