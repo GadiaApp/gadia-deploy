@@ -15,7 +15,7 @@ on_finish=:
 finish() {
   $on_finish >/dev/null 2>&1 || true
   docker ps -aq --filter "label=com.docker.compose.project=$GADIA_PROJECT" | xargs docker rm -fv >/dev/null 2>&1 || true
-  docker ps -aq --filter "label=net.gadia.tool=$GADIA_PROJECT" | xargs docker rm -fv >/dev/null 2>&1 || true
+  docker ps -aq --filter "label=app.gadia.tool=$GADIA_PROJECT" | xargs docker rm -fv >/dev/null 2>&1 || true
   for name in busy s3 sftp smtp registry list; do docker rm -fv "$GADIA_PROJECT-$name" >/dev/null 2>&1 || true; done
   for kind in volume network; do
     docker $kind ls -q --filter "label=com.docker.compose.project=$GADIA_PROJECT" | xargs docker $kind rm >/dev/null 2>&1 || true

@@ -67,8 +67,8 @@ ARG DEPLOY_REVISION
 ARG API_REVISION
 ARG FRONTEND_REVISION
 LABEL org.opencontainers.image.revision="$DEPLOY_REVISION" \
-  net.gadia.api.revision="$API_REVISION" \
-  net.gadia.frontend.revision="$FRONTEND_REVISION"
+  app.gadia.api.revision="$API_REVISION" \
+  app.gadia.frontend.revision="$FRONTEND_REVISION"
 
 USER node
 VOLUME /data

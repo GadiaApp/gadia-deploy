@@ -16,7 +16,7 @@ mkdir "$work/bin"
 cat >"$work/bin/docker" <<END
 #!/usr/bin/env bash
 printf '%s\n' "\$*" >>"$work/arguments"
-case "\${SLOW:-} \$*" in "1 run "*"net.gadia.tool="*" backup "*) touch "$work/sending" && sleep 60 ;; esac
+case "\${SLOW:-} \$*" in "1 run "*"app.gadia.tool="*" backup "*) touch "$work/sending" && sleep 60 ;; esac
 if [ -n "\${FAIL_CHECK:-}" ]; then
   case "\$*" in *" check --read-data"*) touch "$work/unreachable" && exit 1 ;; esac
   case "\$*" in *" cat config "*) if [ -e "$work/unreachable" ]; then exit 1; fi ;; esac
@@ -116,7 +116,7 @@ gadia backup --list || fail "the backups can be listed during a backup"
 { kill -9 $pid && wait $pid; } 2>/dev/null || true
 # As left by a machine that was switched off while it was sending
 server=$(value GADIA_SERVER)
-docker run -d --label "net.gadia.tool=$GADIA_PROJECT" --hostname "$server" --network none -e RESTIC_PASSWORD="$password" \
+docker run -d --label "app.gadia.tool=$GADIA_PROJECT" --hostname "$server" --network none -e RESTIC_PASSWORD="$password" \
   -e RESTIC_REPOSITORY=/repo -v "$work/one:/repo" --entrypoint sh "$restic" \
   -c 'sleep 60 | restic backup --no-cache --stdin' >/dev/null
 for _ in $(seq 1 30); do [ -z "$(locks)" ] || break; sleep 0.2; done
@@ -182,6 +182,6 @@ printf '%s\n' "$password" >"$work/secrets"
 if grep -qFf "$work/secrets" "$work/arguments"; then fail "a secret was given as an argument"; fi
 if grep -qFf "$work/secrets" "$work/all"; then fail "a secret was shown"; fi
 sleep 2 # Docker removes them a little after their end
-[ -z "$(docker ps -aq --filter "label=net.gadia.tool=$GADIA_PROJECT")" ] || fail "no container should be left"
+[ -z "$(docker ps -aq --filter "label=app.gadia.tool=$GADIA_PROJECT")" ] || fail "no container should be left"
 
 echo "Everything works."
