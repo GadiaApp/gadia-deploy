@@ -27,7 +27,7 @@ kubectl -n lycee create secret generic gadia --from-env-file=lycee.env
 
 ```yaml
 # lycee.yaml
-domain: lycee.gadia.net
+domain: lycee.gadia.app
 secretName: gadia
 route:
   type: gateway
