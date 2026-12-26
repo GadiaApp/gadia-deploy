@@ -2,7 +2,7 @@
 # Backups, used by the "gadia" command. Everything goes into one encrypted
 # snapshot: /backup/{database.dump,config,manifest.json,data/files}.
 RESTIC_IMAGE=restic/restic:0.20.0@sha256:93999df80d4ac6cb148e82d2ef1fe6a81996f17ff535e772723538211b31555a
-TOOL_LABEL=net.gadia.tool=$PROJECT
+TOOL_LABEL=app.gadia.tool=$PROJECT
 BACKUP_FILE=$GADIA_DIR/backup.env
 STATE_FILE=$GADIA_DIR/backup.state
 # Replaced while a new destination is tried

@@ -81,6 +81,6 @@ printf '%s\n' "$password" s3-very-secret "$(value RESTIC_PASSWORD)" >"$work/secr
 if grep -qFf "$work/secrets" "$work/arguments"; then fail "a secret was given as an argument"; fi
 if grep -qFf "$work/secrets" "$work/all"; then fail "a secret was shown"; fi
 sleep 2 # Docker removes them a little after their end
-[ -z "$(docker ps -aq --filter "label=net.gadia.tool=$GADIA_PROJECT")" ] || fail "no container should be left"
+[ -z "$(docker ps -aq --filter "label=app.gadia.tool=$GADIA_PROJECT")" ] || fail "no container should be left"
 
 echo "Everything works."

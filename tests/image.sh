@@ -78,7 +78,7 @@ for name in cli compose systemd; do
   diff -r "$(dirname "$0")/../$name" "$work/program/$name" || fail "the image should hold the files of $name"
 done
 
-for name in org.opencontainers.image.revision net.gadia.api.revision net.gadia.frontend.revision; do
+for name in org.opencontainers.image.revision app.gadia.api.revision app.gadia.frontend.revision; do
   value=$(docker image inspect "$image" --format "{{index .Config.Labels \"$name\"}}")
   [[ $value =~ ^([0-9a-f]{40}(-dirty)?|local)$ ]] || fail "$name should be a commit, not \"$value\""
 done
