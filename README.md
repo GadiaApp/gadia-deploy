@@ -136,6 +136,7 @@ Gadia télécharge la nouvelle version et fait une sauvegarde sans s'arrêter. L
 - Certaines versions sont des étapes obligatoires : Gadia les installe l'une après l'autre.
 - Pour revenir plus tard à une version plus ancienne, reprendre une sauvegarde faite avec elle : `gadia restore`.
 - `--image` choisit une image précise.
+- `--candidate` installe la dernière version d'essai (`0.2.0-rc.1`), **jamais avec de vraies données**. Sans cette option, Gadia ne la propose pas. Le serveur doit joindre `api.github.com`.
 - `gadia status` et `gadia doctor` cherchent la dernière version sur GitHub, sans rien envoyer sur l'établissement. Pour l'éviter, ajouter `GADIA_UPDATE_CHECK=off` dans `gadia.env`.
 - Avec un proxy existant, c'est lui qui répond pendant la coupure : y prévoir une page pour les erreurs 502 et 503.
 

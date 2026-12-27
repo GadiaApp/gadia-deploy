@@ -65,6 +65,26 @@ find_version() {
   read -r latest next next_image <<<"$found" || true
 }
 
+# find_candidate: leaves in $version the most recent published version, release candidates
+# included, or nothing when none is newer. They are in no list: GitHub tells which exist.
+CANDIDATES_URL=${GADIA_CANDIDATES_URL:-https://api.github.com/repos/GadiaApp/gadia-deploy/releases?per_page=100}
+find_candidate() {
+  version=$(docker run --rm --label "$TOOL_LABEL" --log-driver none --read-only --cap-drop ALL --entrypoint timeout "$(setting GADIA_IMAGE)" \
+    -s KILL 10 node -e "$COMPARE_VERSIONS"'
+    const [url, current] = process.argv.slice(1)
+    const known = /^v(\d{1,9}\.\d{1,9}\.\d{1,9}(?:-rc\.\d{1,9})?)$/
+    const read = async () => {
+      const response = await fetch(url, { signal: AbortSignal.timeout(8000) })
+      const releases = await response.json()
+      if (!response.ok || !Array.isArray(releases) || !parse(current)) throw new Error()
+      const versions = releases.filter((one) => one?.draft !== true).flatMap((one) => known.exec(one?.tag_name)?.[1] ?? [])
+      const [newest] = versions.filter((one) => compare(one, current) > 0).sort((a, b) => compare(b, a))
+      if (newest) console.log(newest)
+    }
+    read().then(() => process.exit(0), () => process.exit(1))
+  ' "$CANDIDATES_URL" "$current" 2>/dev/null)
+}
+
 # Leaves $latest empty when the search is disabled, or fails
 check_version() {
   latest=''
@@ -152,13 +172,14 @@ confirm_update() {
 }
 
 update() {
-  local yes='' cancel='' skip_backup='' given='' current version='' latest='' next='' next_image='' storage size restic
+  local yes='' cancel='' skip_backup='' candidate='' given='' current version='' latest='' next='' next_image='' storage size restic
   image='' domain='' https='' cert='' key='' http_port='' https_port='' local_port='' restart_caddy=''
   while [ $# -gt 0 ]; do
     case "$1" in
       --yes) yes=1 ;;
       --cancel) cancel=1 ;;
       --skip-backup) skip_backup=1 ;;
+      --candidate) candidate=1 ;;
       --skip-signature) skip_signature=1 ;;
       --image)
         [ $# -ge 2 ] || misuse "il manque une valeur après --image"
@@ -169,6 +190,7 @@ update() {
     esac
     shift
   done
+  [ -z "$candidate" ] || [ -z "$given" ] || misuse "choisissez --candidate ou --image, pas les deux"
   [ -w "$GADIA_DIR" ] || die "$GADIA_DIR n'est pas modifiable. Relancez la commande avec sudo."
   lock
   if [ -n "$cancel" ]; then
@@ -182,7 +204,18 @@ update() {
 
   get_image "$(setting GADIA_IMAGE)"
   current=$(version_of "$(setting GADIA_IMAGE)")
-  if [ -z "$given" ]; then
+  if [ -n "$candidate" ]; then
+    find_candidate || die "la liste des versions d'essai est introuvable ou inutilisable. Vérifiez que ce serveur joint api.github.com, puis relancez."
+    case "$version" in
+      *-rc.*)
+        warn "la version $version est une version d'essai. Ne l'utilisez pas avec de vraies données."
+        given=$OFFICIAL_IMAGE:$version
+        ;;
+      # The final versions go through their own list, which knows the mandatory ones
+      ?*) version='' candidate='' ;;
+    esac
+  fi
+  if [ -z "$given" ] && [ -z "$candidate" ]; then
     find_version || die "la liste des versions est introuvable ou inutilisable. Vérifiez la connexion à Internet du serveur, puis relancez."
     if [ -n "$latest" ] && [ -z "$next" ]; then
       die "la version $current ne peut pas passer directement à la version $latest. Suivez les instructions de cette version."

@@ -25,6 +25,13 @@ sudo bash gadia-display install --url https://gadia.mon-lycee.fr
 
 Pour un écran en portrait, ajouter `--rotate 90` ou `--rotate 270`, et choisir « Portrait » dans Gadia. La même commande change l'adresse ou le sens.
 
+**Version d'essai** : ajouter `--candidate`. L'appareil installe alors aussi les versions d'essai, chaque nuit. Réinstaller sans cette option pour revenir aux seules versions finales. Tant qu'aucune version finale n'existe, l'adresse ci-dessus répond « 404 » : prendre le script d'une version d'essai.
+
+```bash
+curl -fLO https://github.com/GadiaApp/gadia-deploy/releases/download/v0.1.0-rc.10/gadia-display
+sudo bash gadia-display install --url https://gadia.mon-lycee.fr --candidate
+```
+
 | Commande | Effet |
 |---|---|
 | `gadia-display status` | Dit si l'écran fonctionne, et sa version |
@@ -60,7 +67,7 @@ Chaque nuit entre 2 h 30 et 3 h 30, l'appareil met à jour :
 
 Un appareil éteint la nuit le fait après son allumage : l'écran redémarre alors une fois dans la journée. Mieux vaut le laisser branché.
 
-L'appareil doit joindre les dépôts de Raspberry Pi OS (`deb.debian.org`, `archive.raspberrypi.com`), `github.com`, `release-assets.githubusercontent.com` et `tuf-repo-cdn.sigstore.dev`. Sans ces accès, l'écran marche, mais ne se met pas à jour. Pour voir ce qui s'est passé : `journalctl -u gadia-display-update`.
+L'appareil doit joindre les dépôts de Raspberry Pi OS (`deb.debian.org`, `archive.raspberrypi.com`), `github.com`, `release-assets.githubusercontent.com` et `tuf-repo-cdn.sigstore.dev`. Avec `--candidate`, il lui faut aussi `api.github.com`. Sans ces accès, l'écran marche, mais ne se met pas à jour. Pour voir ce qui s'est passé : `journalctl -u gadia-display-update`.
 
 ### Si l'écran ne s'éteint pas, ou ne se rallume pas
 

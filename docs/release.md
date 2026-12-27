@@ -18,7 +18,7 @@ git tag -m "Gadia 0.2.0" v0.2.0 && git push origin v0.2.0
 
 Un seul brouillon à la fois : la liste des versions repart de la dernière version publiée.
 
-**Version d'essai** : `0.2.0-rc.1`. Elle suit le même chemin, mais n'est jamais proposée aux écoles. Elle s'installe avec `--image ghcr.io/gadiaapp/gadia:0.2.0-rc.1`.
+**Version d'essai** : `0.2.0-rc.1`. Elle suit le même chemin, mais n'est jamais proposée aux écoles. Elle s'installe avec `gadia update --candidate`, une fois publiée, ou avec `--image ghcr.io/gadiaapp/gadia:0.2.0-rc.1`. Pour un écran Raspberry Pi : `gadia-display install … --candidate`.
 
 **Toute première publication** : si le workflow dit qu'un paquet est privé, le rendre public dans les réglages de l'organisation (Packages), puis relancer les jobs en échec. Cela arrive deux fois : pour l'image, puis pour le chart.
 
