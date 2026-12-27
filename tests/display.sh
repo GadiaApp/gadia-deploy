@@ -12,7 +12,12 @@ for name in apt-get systemctl useradd userdel; do
   printf '#!/usr/bin/env bash\necho "%s $*" >>"%s/calls"\n' "$name" "$work" >"$work/bin/$name"
 done
 printf '#!/usr/bin/env bash\n[ "${1:-}" = -u ] && echo 1000\nexit 1\n' >"$work/bin/id"
+cat >"$work/bin/curl" <<END
+#!/usr/bin/env bash
+[ "\${*: -1}" = https://gadia.example.fr/api/school ] && cat "$work/school.json"
+END
 chmod +x "$work"/bin/*
+answer() { printf '{"success":true,"data":{"name":%s}}' "$1" >"$work/school.json"; }
 export PATH=$work/bin:$PATH
 
 fail() {
@@ -30,11 +35,23 @@ refused --url http://gadia.example.fr
 refused --url 'https://gadia.example.fr/";alert(1)//'
 refused --url https://gadia.example.fr --rotate 45
 refused --url https://gadia.example.fr --other 1
+refused --url https://gadia.example.fr --school Lycée
 
-display/gadia-display install --url https://gadia.example.fr/ --school 'Lycée <A> & B' --rotate 90 >/dev/null
 app=$work/root/opt/gadia-display
+shows() { grep -qF "<h1>$1</h1>" "$app/wait.html" || fail "the page does not show: $1"; }
+
+display/gadia-display install --url https://gadia.example.fr/ --rotate 90 >/dev/null 2>&1
+shows Gadia
+answer null
+"$app/refresh"
+shows Gadia
+answer '"Lycée <A> & B"'
+"$app/refresh"
+shows 'Lycée &lt;A&gt; &amp; B'
+rm "$work/school.json"
+"$app/refresh" 2>/dev/null
+shows 'Lycée &lt;A&gt; &amp; B'
 grep -q 'const address = "https://gadia.example.fr";' "$app/wait.html" || fail "wrong address"
-grep -q '<h1>Lycée &lt;A&gt; &amp; B</h1>' "$app/wait.html" || fail "the name is not escaped"
 grep -q '^rotate=90$' "$app/browser" || fail "wrong rotation"
 bash -n "$app/browser" || fail "the browser script is broken"
 [ -x "$app/browser" ] || fail "the browser script cannot run"

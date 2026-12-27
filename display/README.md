@@ -18,7 +18,7 @@ Au démarrage, l'appareil ouvre seul la page des écrans de Gadia, en plein écr
 
 ```bash
 curl -fLO https://github.com/GadiaApp/gadia-deploy/releases/latest/download/gadia-display
-sudo bash gadia-display install --url https://gadia.mon-lycee.fr --school "Lycée Jules-Ferry"
+sudo bash gadia-display install --url https://gadia.mon-lycee.fr
 ```
 
 3. L'écran affiche un code. Dans Gadia, ouvrir **Écrans**, puis **Relier un écran**, et recopier ce code.
@@ -40,7 +40,9 @@ Pour un écran en portrait, ajouter `--rotate 90` ou `--rotate 270`, et choisir 
 | Gadia est mis à jour | La page se recharge entre deux cours |
 | Le navigateur s'arrête | Il redémarre en 5 secondes |
 
-Le navigateur redémarre aussi chaque nuit vers 4 h 30.
+Le nom et le logo de l'établissement viennent de Gadia. L'appareil garde une copie du nom, pour l'afficher quand il démarre sans réseau.
+
+Le navigateur redémarre aussi chaque nuit vers 4 h 30, et cette copie du nom est mise à jour.
 
 ## Sécurité
 

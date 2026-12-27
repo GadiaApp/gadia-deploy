@@ -15,7 +15,6 @@ Utilisation : gadia-display <commande>
 
   install   Prépare cet appareil
             --url U        adresse de Gadia, par exemple https://gadia.mon-lycee.fr
-            --school N     nom affiché en attendant le réseau
             --rotate R     0, 90, 180 ou 270 degrés, pour un écran en portrait
   status    Dit si l'écran fonctionne
   remove    Enlève tout, y compris le lien avec Gadia
@@ -37,19 +36,22 @@ check_url() {
     fail "l'adresse doit commencer par https:// et ne contenir que le domaine."
 }
 
-escape_html() {
-  local text=$1
-  text=${text//&/&amp;}
-  text=${text//</&lt;}
-  text=${text//>/&gt;}
-  printf '%s' "$text"
-}
+# Writes the page shown from the device itself while the server does not answer. It runs at
+# the installation, then every night: the school can change its name.
+write_refresh() {
+  cat >"$APP/refresh" <<'END'
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")"
+address=$(cat address)
 
-# Shown from the device itself while the server does not answer. A picture only loads when
-# Gadia really answers: the error page of a proxy is not enough.
-write_page() {
-  local url=$1 school=$2
-  cat >"$APP/wait.html" <<END
+# Without an answer, the last known name stays. It comes from the server: jq escapes it.
+name=$(curl -fsS --max-time 15 "$address/api/school" | jq -r '.data.name // empty | @html') || name=''
+[ -z "$name" ] || printf '%s' "$name" >name
+[ -s name ] || printf 'Gadia' >name
+
+# A picture only loads when Gadia really answers: the error page of a proxy is not enough
+cat >wait.html.new <<PAGE
 <!doctype html>
 <html lang="fr">
 <meta charset="utf-8" />
@@ -60,10 +62,10 @@ write_page() {
   h1 { margin: 0; font-size: 7vmin; }
   p { margin: 0; font-size: 4vmin; }
 </style>
-<h1>$(escape_html "$school")</h1>
+<h1>$(cat name)</h1>
 <p>En attente du réseau…</p>
 <script>
-  const address = "$url";
+  const address = "$address";
   function look() {
     const picture = new Image();
     picture.onload = () => location.replace(address + "/ecran");
@@ -73,7 +75,10 @@ write_page() {
   look();
 </script>
 </html>
+PAGE
+mv wait.html.new wait.html
 END
+  chmod 755 "$APP/refresh"
 }
 
 write_browser() {
@@ -127,6 +132,8 @@ Description=Start the display of Gadia again
 
 [Service]
 Type=oneshot
+# The display starts again even when the name of the school cannot be read
+ExecStartPre=-/opt/gadia-display/refresh
 ExecStart=/usr/bin/systemctl try-restart gadia-display.service
 END
   cat >"$UNITS/gadia-display-restart.timer" <<END
@@ -143,12 +150,11 @@ END
 }
 
 install_display() {
-  local url='' school='Gadia' rotate=0
+  local url='' rotate=0
   while [ $# -gt 0 ]; do
     [ $# -ge 2 ] || fail "il manque la valeur de $1."
     case "$1" in
       --url) url=$2 ;;
-      --school) school=$2 ;;
       --rotate) rotate=$2 ;;
       *) fail "option inconnue : $1" ;;
     esac
@@ -161,13 +167,15 @@ install_display() {
 
   export DEBIAN_FRONTEND=noninteractive
   apt-get update -q
-  apt-get install -qy --no-install-recommends cage chromium wlr-randr fonts-dejavu-core
+  apt-get install -qy --no-install-recommends cage chromium wlr-randr fonts-dejavu-core curl jq
   id "$ACCOUNT" >/dev/null 2>&1 ||
     useradd --system --create-home --home-dir /var/lib/gadia-display \
       --shell /usr/sbin/nologin --groups video,render,input "$ACCOUNT"
 
   mkdir -p "$APP"
-  write_page "${url%/}" "$school"
+  printf '%s' "${url%/}" >"$APP/address"
+  write_refresh
+  "$APP/refresh"
   write_browser "$rotate"
   write_units
   systemctl daemon-reload
@@ -191,7 +199,8 @@ remove_display() {
   need_root
   systemctl disable --now gadia-display.service gadia-display-restart.timer || true
   rm -f "$UNITS/gadia-display.service" "$UNITS/gadia-display-restart.service" \
-    "$UNITS/gadia-display-restart.timer" "$APP/wait.html" "$APP/browser"
+    "$UNITS/gadia-display-restart.timer" "$APP/wait.html" "$APP/browser" \
+    "$APP/refresh" "$APP/address" "$APP/name"
   systemctl daemon-reload
   if id "$ACCOUNT" >/dev/null 2>&1; then userdel --remove "$ACCOUNT"; fi
   echo "L'écran est enlevé. Retirez-le aussi dans Gadia, page « Écrans »."
