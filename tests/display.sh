@@ -157,6 +157,48 @@ EXIT_STATUS=0 "$app/problem"
 echo 0 >"$work/cage"
 XDG_RUNTIME_DIR=/run "$app/start" || fail "it should start"
 
+# The hours without a picture: only the page of Gadia is obeyed
+state=$work/state
+mkdir "$state"
+touch "$work/cec0"
+says() { echo "[1:2:0101/1.2:INFO:CONSOLE:1] \"gadia-display-power:$1\", source: $2 (1)"; }
+cat >"$work/bin/chromium" <<END
+#!/usr/bin/env bash
+cat "$work/said"
+exit "\$(cat "$work/browser" 2>/dev/null || echo 0)"
+END
+cat >"$work/bin/wlr-randr" <<END
+#!/usr/bin/env bash
+if [ \$# = 0 ]; then printf 'HDMI-A-1 "TV"\n  Enabled: yes\n'; else echo "\$*" >>"$work/power"; fi
+END
+cat >"$work/bin/cec-ctl" <<END
+#!/usr/bin/env bash
+echo "\${*: -1}" >>"$work/power"
+END
+chmod +x "$work"/bin/*
+page=https://gadia.example.fr/ecran/main.js
+browse() {
+  : >"$work/power"
+  GADIA_DISPLAY_STATE=$state GADIA_DISPLAY_CEC=$work/cec0 "$app/browser" 2>"$work/log" || true
+}
+says off https://other.example.fr/main.js >"$work/said"
+browse
+[ ! -s "$work/power" ] || fail "another page turns the screen off"
+{ says on "$page" && says off "$page" && says off "$page" && says on "$page"; } >"$work/said"
+browse
+[ "$(cat "$work/power")" = "--standby
+--output HDMI-A-1 --off
+--output HDMI-A-1 --on --preferred --transform normal
+--image-view-on" ] || fail "wrong orders: $(cat "$work/power")"
+[ ! -e "$state/keep-picture" ] || fail "a good browser is taken for a broken one"
+
+# A browser that stops with its screen keeps it the next time
+says off "$page" >"$work/said"
+echo 1 >"$work/browser"
+browse
+browse
+[ "$(cat "$work/power")" = --standby ] || fail "the screen is cut again: $(cat "$work/power")"
+
 # The updates of every night
 grep -q 'systemctl enable --now .*gadia-display-update.timer' "$work/calls" || fail "no updates"
 mkdir "$work/published"

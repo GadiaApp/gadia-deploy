@@ -8,7 +8,7 @@ Au démarrage, l'appareil ouvre seul la page des écrans de Gadia, en plein écr
 
 - un Raspberry Pi 4 ou 5, avec 2 Go de mémoire au moins, et son alimentation officielle ;
 - une carte microSD de 16 Go, de bonne qualité ;
-- un téléviseur ou un moniteur HDMI, réglé pour **ne pas s'éteindre seul** ;
+- un téléviseur ou un moniteur HDMI, réglé pour **ne pas s'éteindre seul**. Sur un téléviseur, activer **HDMI-CEC** (Anynet+, Simplink, Bravia Sync…) : sans lui, il peut ne pas se rallumer ;
 - le réseau de l'établissement, par câble si possible. L'appareil doit joindre Gadia en HTTPS.
 
 ## Installer
@@ -41,6 +41,7 @@ Pour un écran en portrait, ajouter `--rotate 90` ou `--rotate 270`, et choisir 
 | L'appareil démarre sans réseau | « En attente du réseau », avec le nom de l'établissement |
 | Le réseau marche, mais pas Gadia | « Gadia ne répond pas pour le moment » |
 | L'appareil n'arrive pas à afficher | Un message court avec un numéro, puis un nouvel essai toutes les 30 secondes |
+| L'heure d'extinction arrive | L'image est coupée et le téléviseur se met en veille. Il se rallume à l'heure prévue, ou dès qu'une alerte est lancée |
 | Gadia est mis à jour | La page se recharge entre deux cours |
 | Le navigateur s'arrête | Il redémarre en 5 secondes |
 
@@ -60,6 +61,12 @@ Chaque nuit entre 2 h 30 et 3 h 30, l'appareil met à jour :
 Un appareil éteint la nuit le fait après son allumage : l'écran redémarre alors une fois dans la journée. Mieux vaut le laisser branché.
 
 L'appareil doit joindre les dépôts de Raspberry Pi OS (`deb.debian.org`, `archive.raspberrypi.com`), `github.com`, `release-assets.githubusercontent.com` et `tuf-repo-cdn.sigstore.dev`. Sans ces accès, l'écran marche, mais ne se met pas à jour. Pour voir ce qui s'est passé : `journalctl -u gadia-display-update`.
+
+### Si l'écran ne s'éteint pas, ou ne se rallume pas
+
+Les heures se choisissent dans Gadia, pour chaque écran. L'appareil coupe la sortie HDMI et envoie aussi un ordre de veille au téléviseur, par HDMI-CEC. Un moniteur s'endort quand il n'a plus d'image.
+
+Un téléviseur qui ignore HDMI-CEC peut rester en veille le matin. **L'essayer avant de choisir des heures d'extinction** : une alerte lancée la nuit ne se verrait pas non plus.
 
 ### Si l'appareil ne démarre plus
 
@@ -88,6 +95,7 @@ D'abord, débrancher puis rebrancher l'appareil. Si l'erreur revient :
 
 À faire une fois, sur un vrai appareil, avant le premier établissement :
 
+- [ ] heure d'extinction : l'écran s'éteint vraiment, puis se rallume seul à l'heure, et pour une alerte ;
 - [ ] l'écran est relié en moins de deux minutes après l'affichage du code ;
 - [ ] un cours déplacé s'affiche en moins d'une minute ;
 - [ ] courant coupé 1 minute en journée : la page revient sans clavier ;

@@ -498,25 +498,86 @@ hide_pointer() {
   udevadm trigger --subsystem-match=input
 }
 
+# Opens the browser, and cuts the picture when the page of Gadia asks for it: the page writes
+# "gadia-display-power:off" or ":on" in its console. Without a word, the screen stays on.
 write_browser() {
   cat >"$APP/browser" <<END
 #!/usr/bin/env bash
 set -euo pipefail
 rotate=$1
-if [ "\$rotate" != 0 ]; then
-  wlr-randr | awk '/^[^ ]/ {print \$1}' | while read -r output; do
-    wlr-randr --output "\$output" --transform "\$rotate"
+END
+  cat >>"$APP/browser" <<'END'
+app=$(cd "$(dirname "$0")" && pwd)
+address=$(cat "$app/address")
+state=${GADIA_DISPLAY_STATE:-/var/lib/gadia-display}
+is_off=''
+
+each_output() {
+  wlr-randr | awk '/^[^ ]/ {print $1}' | while read -r output; do
+    wlr-randr --output "$output" "$@" || true
   done
-fi
+}
+
+# Most televisions need an order on the HDMI cable, and monitors only miss the picture
+tell_television() {
+  local device
+  for device in ${GADIA_DISPLAY_CEC:-/dev/cec*}; do
+    [ -e "$device" ] || continue
+    timeout 10 cec-ctl -d "$device" --playback --to 0 "$1" >/dev/null 2>&1 || true
+  done
+}
+
+turn_off() {
+  [ -z "$is_off" ] || return 0
+  is_off=1
+  tell_television --standby
+  [ ! -e "$state/keep-picture" ] || return 0
+  date +%s >"$state/cut"
+  each_output --off
+}
+
+turn_on() {
+  [ -n "$is_off" ] || return 0
+  is_off=''
+  if [ -e "$state/cut" ]; then
+    each_output --on --preferred --transform "$rotate"
+    rm -f "$state/cut"
+  fi
+  tell_television --image-view-on
+}
+
+# Only the page of this Gadia is obeyed. The other lines go to the journal, without the chatter.
+follow() {
+  local line
+  while IFS= read -r line; do
+    case "$line" in
+      *:INFO:CONSOLE*'"gadia-display-power:off", source: '"$address"/*) turn_off ;;
+      *:INFO:CONSOLE*'"gadia-display-power:on", source: '"$address"/*) turn_on ;;
+      *:INFO:*) ;;
+      *) printf '%s\n' "$line" >&2 ;;
+    esac
+  done
+}
+
+[ "$rotate" != 0 ] || rotate=normal
+rm -f "$state/cut"
+[ "$rotate" = normal ] || each_output --transform "$rotate"
 # The screen stays black until the browser has drawn its window, which then covers the logo
 if command -v imv-wayland >/dev/null; then
   timeout 90 imv-wayland -f -b f4f2ee -s none /opt/gadia-display/logo.png >/dev/null 2>&1 &
 fi
-browser=\$(command -v chromium || command -v chromium-browser)
-exec "\$browser" --kiosk --ozone-platform=wayland --no-first-run --noerrdialogs \\
-  --disable-infobars --disable-session-crashed-bubble --lang=fr \\
-  --password-store=basic --user-data-dir=/var/lib/gadia-display/browser \\
-  file:///opt/gadia-display/wait.html
+browser=$(command -v chromium || command -v chromium-browser)
+status=0
+"$browser" --kiosk --ozone-platform=wayland --no-first-run --noerrdialogs \
+  --disable-infobars --disable-session-crashed-bubble --lang=fr --enable-logging=stderr \
+  --password-store=basic --user-data-dir=/var/lib/gadia-display/browser \
+  file:///opt/gadia-display/wait.html 2>&1 | follow || status=$?
+# A browser that does not bear to lose its screen would start again all night long
+if [ -e "$state/cut" ] && [ $(($(date +%s) - $(cat "$state/cut"))) -lt 120 ]; then
+  echo "The browser stopped without a picture: only the television is told to sleep from now on" >&2
+  touch "$state/keep-picture"
+fi
+exit "$status"
 END
   chmod 755 "$APP/browser"
 }
@@ -833,7 +894,7 @@ install_display() {
   export DEBIAN_FRONTEND=noninteractive
   apt-get update -q
   apt-get install -qy --no-install-recommends cage chromium wlr-randr fonts-dejavu-core curl jq \
-    plymouth plymouth-label imv
+    plymouth plymouth-label imv v4l-utils
   id "$ACCOUNT" >/dev/null 2>&1 ||
     useradd --system --create-home --home-dir /var/lib/gadia-display \
       --shell /usr/sbin/nologin --groups video,render,input "$ACCOUNT"
@@ -843,6 +904,7 @@ install_display() {
   write_refresh
   "$APP/refresh"
   write_browser "$rotate"
+  rm -f "$ROOT/var/lib/gadia-display/keep-picture"
   write_pictures
   write_splash "$rotate"
   write_problem
