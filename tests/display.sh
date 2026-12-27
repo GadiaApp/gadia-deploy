@@ -18,8 +18,22 @@ exit 1
 END
 cat >"$work/bin/curl" <<END
 #!/usr/bin/env bash
-[ "\${*: -1}" = https://gadia.example.fr/api/school ] && cat "$work/school.json"
+case "\${*: -1}" in
+  https://gadia.example.fr/api/school) cat "$work/school.json" ;;
+  https://gadia.example.fr/api/display) cat "$work/code" ;;
+  *) exit 9 ;;
+esac
 END
+printf '#!/usr/bin/env bash\nshift\nexec "$@"\n' >"$work/bin/timeout"
+printf '#!/usr/bin/env bash\nexit "$(cat "%s/logind")"\n' "$work" >"$work/bin/loginctl"
+printf '#!/usr/bin/env bash\nexit "$(cat "%s/cage")"\n' "$work" >"$work/bin/cage"
+echo 0 >"$work/logind"
+printf 401 >"$work/code"
+cat >"$work/bin/busctl" <<END
+#!/usr/bin/env bash
+if grep -q "restart systemd-logind" "$work/calls"; then echo "b true"; else echo "b false"; fi
+END
+chmod +x "$work/bin/busctl"
 chmod +x "$work"/bin/*
 answer() { printf '{"success":true,"data":{"name":%s}}' "$1" >"$work/school.json"; }
 export PATH=$work/bin:$PATH
@@ -62,6 +76,37 @@ bash -n "$app/browser" || fail "the browser script is broken"
 grep -q '^Restart=always$' "$work/root/etc/systemd/system/gadia-display.service" || fail "no restart"
 grep -q 'systemctl restart gadia-display.service' "$work/calls" || fail "not started"
 
+# What the person who installs it reads
+install() { display/gadia-display install --url https://gadia.example.fr 2>&1; }
+install >"$work/log"
+grep -q "C'est prêt" "$work/log" || fail "it should be ready"
+if grep -q Attention "$work/log"; then fail "a warning without a reason"; fi
+echo 1 >"$work/logind"
+printf 404 >"$work/code"
+install >"$work/log"
+grep -q "sudo reboot" "$work/log" || fail "it should ask for a restart"
+grep -q "Mettez Gadia à jour" "$work/log" || fail "it should tell that the server is too old"
+printf 000 >"$work/code"
+install >"$work/log"
+grep -q "ne répond pas" "$work/log" || fail "it should tell that the server does not answer"
+
+# A session service that nobody can reach starts again, and only once
+GADIA_DISPLAY_WAIT=0 "$app/session" || fail "the session is not repaired"
+GADIA_DISPLAY_WAIT=0 "$app/session" || fail "a good session should be left alone"
+[ "$(grep -c "restart systemd-logind" "$work/calls")" = 1 ] || fail "restarted without a reason"
+
+# What the screen says when it cannot start
+export GADIA_DISPLAY_SCREEN=$work/screen GADIA_DISPLAY_WAIT=0
+if env -u XDG_RUNTIME_DIR "$app/start" 2>/dev/null; then fail "a start without a session"; fi
+grep -q "erreur 1" "$work/screen" || fail "the screen does not tell about the session"
+echo 1 >"$work/cage"
+if XDG_RUNTIME_DIR=/run "$app/start" 2>/dev/null; then fail "a start without a screen"; fi
+grep -q "erreur 2" "$work/screen" || fail "the screen does not tell about the display"
+echo 0 >"$work/cage"
+XDG_RUNTIME_DIR=/run "$app/start" || fail "it should start"
+
 display/gadia-display remove >/dev/null
 [ ! -e "$app/browser" ] || fail "still there after its removal"
+left=$(ls "$work/root/etc/systemd/system")
+[ -z "$left" ] || fail "units left: $left"
 echo "OK"

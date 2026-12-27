@@ -37,12 +37,23 @@ Pour un écran en portrait, ajouter `--rotate 90` ou `--rotate 270`, et choisir 
 | Le courant est coupé | L'appareil redémarre et reprend sa page |
 | Le réseau est coupé | La page reste, avec l'heure de sa dernière mise à jour. Après 15 minutes, les cours s'effacent |
 | L'appareil démarre sans réseau | « En attente du réseau », avec le nom de l'établissement |
+| Le réseau marche, mais pas Gadia | « Gadia ne répond pas pour le moment » |
+| L'appareil n'arrive pas à afficher | Un message court avec un numéro, puis un nouvel essai toutes les 30 secondes |
 | Gadia est mis à jour | La page se recharge entre deux cours |
 | Le navigateur s'arrête | Il redémarre en 5 secondes |
 
 Le nom et le logo de l'établissement viennent de Gadia. L'appareil garde une copie du nom, pour l'afficher quand il démarre sans réseau.
 
 Le navigateur redémarre aussi chaque nuit vers 4 h 30, et cette copie du nom est mise à jour.
+
+### Si l'écran montre une erreur
+
+D'abord, débrancher puis rebrancher l'appareil. Si l'erreur revient :
+
+| Message | Cause | Où regarder |
+|---|---|---|
+| Erreur 1 | Le système n'ouvre pas de session, malgré la réparation automatique | `journalctl -b -u systemd-logind -u dbus` |
+| Erreur 2 | Le navigateur ou l'écran HDMI | `journalctl -u gadia-display -n 50` |
 
 ## Sécurité
 

@@ -61,15 +61,25 @@ cat >wait.html.new <<PAGE
     font-family: sans-serif; text-align: center; color: #262421; background: #f4f2ee; cursor: none; }
   h1 { margin: 0; font-size: 7vmin; }
   p { margin: 0; font-size: 4vmin; }
+  small { font-size: 2.5vmin; color: #6b665c; }
 </style>
 <h1>$(cat name)</h1>
-<p>En attente du réseau…</p>
+<p id="state">Connexion à Gadia…</p>
+<small>Nouvel essai automatique. Adresse : ${address#https://}</small>
 <script>
   const address = "$address";
+  const say = (text) => (document.getElementById("state").textContent = text);
+  function explain() {
+    fetch(address, { mode: "no-cors", cache: "no-store" }).then(
+      () => say("Gadia ne répond pas pour le moment."),
+      () => say("En attente du réseau…"),
+    );
+    setTimeout(look, 5000);
+  }
   function look() {
     const picture = new Image();
     picture.onload = () => location.replace(address + "/ecran");
-    picture.onerror = () => setTimeout(look, 5000);
+    picture.onerror = explain;
     picture.src = address + "/favicon.svg?" + Date.now();
   }
   look();
@@ -100,12 +110,66 @@ END
   chmod 755 "$APP/browser"
 }
 
+# Starts the browser. When it cannot, the screen says so in French, and tries again.
+write_start() {
+  cat >"$APP/start" <<'END'
+#!/usr/bin/env bash
+set -euo pipefail
+screen=${GADIA_DISPLAY_SCREEN:-/dev/tty1}
+wait=${GADIA_DISPLAY_WAIT:-30}
+
+# Clears the screen and hides the cursor
+say() {
+  printf '\033[2J\033[H\033[?25l\n\n\n   Gadia\n\n   %s\n   %s\n' "$1" "${2:-}" 2>/dev/null >"$screen" || true
+}
+give_up() {
+  say "$1" "Nouvel essai dans $wait secondes. Si cela dure, débranchez puis rebranchez l'appareil."
+  echo "$1" >&2
+  sleep "$wait"
+  exit 1
+}
+
+say "L'écran démarre…"
+[ -n "${XDG_RUNTIME_DIR:-}" ] || give_up "L'appareil n'ouvre pas sa session (erreur 1)."
+start=$SECONDS
+status=0
+cage -d -- /opt/gadia-display/browser || status=$?
+[ "$status" != 0 ] || exit 0
+# A browser that worked for a while starts again at once
+[ $((SECONDS - start)) -lt 60 ] || exit 1
+give_up "L'affichage ne démarre pas (erreur 2)."
+END
+  chmod 755 "$APP/start"
+}
+
+# On a slow start, the service that opens the sessions can run without being reachable by
+# anybody. The browser would then never have a session: it is started again.
+write_session() {
+  cat >"$APP/session" <<'END'
+#!/usr/bin/env bash
+set -euo pipefail
+is_reachable() {
+  [ "$(timeout 10 busctl --system call org.freedesktop.DBus / org.freedesktop.DBus \
+    NameHasOwner s org.freedesktop.login1 2>/dev/null)" = "b true" ]
+}
+is_reachable || systemctl restart systemd-logind.service
+for _ in $(seq 10); do
+  if is_reachable; then exit 0; fi
+  sleep "${GADIA_DISPLAY_WAIT:-1}"
+done
+echo "systemd-logind cannot be reached" >&2
+exit 1
+END
+  chmod 755 "$APP/session"
+}
+
 write_units() {
   mkdir -p "$UNITS"
   cat >"$UNITS/gadia-display.service" <<END
 [Unit]
 Description=Information display of Gadia
-After=systemd-user-sessions.service getty@tty1.service
+After=systemd-user-sessions.service getty@tty1.service gadia-display-session.service
+Wants=gadia-display-session.service
 Conflicts=getty@tty1.service
 
 [Service]
@@ -118,13 +182,25 @@ StandardInput=tty-fail
 StandardOutput=journal
 StandardError=journal
 StateDirectory=gadia-display
-ExecStart=/usr/bin/cage -d -- /opt/gadia-display/browser
+# Large letters for the messages of the console
+ExecStartPre=-+/usr/bin/setfont -C /dev/tty1 Lat15-TerminusBold32x16
+ExecStart=/opt/gadia-display/start
 # After a crash of the browser, and as often as needed
 Restart=always
 RestartSec=5
 
 [Install]
 WantedBy=multi-user.target
+END
+  cat >"$UNITS/gadia-display-session.service" <<END
+[Unit]
+Description=Make sure that a session can be opened for the display of Gadia
+After=dbus.socket systemd-logind.service
+Wants=dbus.socket systemd-logind.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/gadia-display/session
 END
   cat >"$UNITS/gadia-display-restart.service" <<END
 [Unit]
@@ -147,6 +223,17 @@ RandomizedDelaySec=15min
 [Install]
 WantedBy=timers.target
 END
+}
+
+# A display that is not linked is refused with 401. An older Gadia does not know this address.
+check_server() {
+  local code
+  code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 "$1/api/display") || true
+  case "$code" in
+    401) ;;
+    '' | 000) echo "Attention : Gadia ne répond pas à $1. Vérifiez l'adresse et le certificat." >&2 ;;
+    *) echo "Attention : ce serveur n'a pas les écrans d'information. Mettez Gadia à jour." >&2 ;;
+  esac
 }
 
 install_display() {
@@ -177,13 +264,20 @@ install_display() {
   write_refresh
   "$APP/refresh"
   write_browser "$rotate"
+  write_start
+  write_session
   write_units
   systemctl daemon-reload
   systemctl set-default multi-user.target
   systemctl enable --now gadia-display-restart.timer
   systemctl enable gadia-display.service
   systemctl restart gadia-display.service
-  echo "C'est prêt. L'écran affiche un code : recopiez-le dans Gadia, page « Écrans »."
+  check_server "${url%/}"
+  if timeout 10 loginctl list-sessions >/dev/null 2>&1; then
+    echo "C'est prêt. L'écran affiche un code : recopiez-le dans Gadia, page « Écrans »."
+  else
+    echo "Presque prêt : redémarrez l'appareil avec « sudo reboot ». L'écran affichera un code."
+  fi
 }
 
 show_status() {
@@ -199,7 +293,8 @@ remove_display() {
   need_root
   systemctl disable --now gadia-display.service gadia-display-restart.timer || true
   rm -f "$UNITS/gadia-display.service" "$UNITS/gadia-display-restart.service" \
-    "$UNITS/gadia-display-restart.timer" "$APP/wait.html" "$APP/browser" \
+    "$UNITS/gadia-display-restart.timer" "$APP/wait.html" "$APP/browser" "$APP/start" "$APP/session" \
+    "$UNITS/gadia-display-session.service" \
     "$APP/refresh" "$APP/address" "$APP/name"
   systemctl daemon-reload
   if id "$ACCOUNT" >/dev/null 2>&1; then userdel --remove "$ACCOUNT"; fi
