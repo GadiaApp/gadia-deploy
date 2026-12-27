@@ -65,12 +65,14 @@ cat >wait.html.new <<PAGE
     font-family: sans-serif; text-align: center; color: #262421; background: #f4f2ee; cursor: none; }
   img { width: 26vmin; margin: 0 auto; }
   h1 { margin: 0; font-size: 7vmin; }
-  i { width: 40vmin; height: 1vmin; margin: 2vmin auto; overflow: hidden; background: #e8e5df; border-radius: 1vmin; }
-  i::before { content: ""; display: block; width: 30%; height: 100%; background: #c53070;
-    border-radius: inherit; animation: move 1.6s ease-in-out infinite alternate; }
-  @keyframes move { to { transform: translateX(233%); } }
-  p { margin: 0; font-size: 4vmin; }
-  small { font-size: 2.5vmin; color: #6b665c; }
+  i { position: relative; width: 40vmin; height: 1vmin; margin: 2vmin auto; overflow: hidden; background: #e8e5df; }
+  i::before, i::after { content: ""; position: absolute; inset: 0 100% 0 0; background: #c53070; }
+  i::before { animation: head-1 1.8s infinite, tail-1 1.8s infinite; }
+  i::after { animation: head-2 1.8s infinite, tail-2 1.8s infinite; }
+  @keyframes head-1 { 0% { right: 100%; animation-timing-function: ease-in-out; } 41.7%, 100% { right: 0; } }
+  @keyframes tail-1 { 0%, 18.5% { left: 0; animation-timing-function: ease-in-out; } 65.7%, 100% { left: 100%; } }
+  @keyframes head-2 { 0%, 55.6% { right: 100%; animation-timing-function: ease-in-out; } 87.1%, 100% { right: 0; } }
+  @keyframes tail-2 { 0%, 70.4% { left: 0; animation-timing-function: ease-in-out; } 100% { left: 100%; } }
 </style>
 <img src="logo.png" alt="Gadia" />
 <h1>$(cat name)</h1>
@@ -298,8 +300,8 @@ END
   cp "$THEME/logo.png" "$APP/logo.png"
 }
 
-# Picture of the start: the logo and a bar that comes and goes, as nobody knows how long the
-# start takes. It also carries the messages of the display when it cannot start.
+# Picture of the start: the logo and a bar without an end, as nobody knows how long the start
+# takes: two lines stretch and shrink while they go by, as on Android. It also carries the messages of the display when it cannot start.
 write_splash() {
   local rotate=$1
   cat >"$THEME/gadia.plymouth" <<'END'
@@ -328,43 +330,75 @@ if (turn != 0) picture = picture.Rotate(turn * 3.14159265 / 180);
 logo = Sprite(picture);
 
 long = Math.Int(unit * 40);
-part = Math.Int(unit * 12);
 thin = Math.Int(unit * 1);
 gap = unit * 24;
 center_x = width / 2;
 center_y = height / 2;
 
-if (turn == 90 || turn == 270) {
-  way = 1;
-  if (turn == 270) way = -1;
+is_upright = (turn == 90 || turn == 270);
+way = 1;
+if (turn == 180 || turn == 270) way = -1;
+
+if (is_upright) {
   logo.SetX(center_x + way * unit * 8 - side / 2);
   logo.SetY(center_y - side / 2);
   track = Sprite(Image("track.png").Scale(thin, long));
-  bar = Sprite(Image("bar.png").Scale(thin, part));
-  track.SetX(center_x - way * gap / 2);
-  track.SetY(center_y - long / 2);
-  bar.SetX(center_x - way * gap / 2);
+  track_x = center_x - way * gap / 2;
+  track_y = center_y - long / 2;
 } else {
-  way = 1;
-  if (turn == 180) way = -1;
   logo.SetX(center_x - side / 2);
   logo.SetY(center_y - way * unit * 8 - side / 2);
   track = Sprite(Image("track.png").Scale(long, thin));
-  bar = Sprite(Image("bar.png").Scale(part, thin));
-  track.SetX(center_x - long / 2);
-  track.SetY(center_y + way * gap / 2);
-  bar.SetY(center_y + way * gap / 2);
+  track_x = center_x - long / 2;
+  track_y = center_y + way * gap / 2;
 }
+track.SetX(track_x);
+track.SetY(track_y);
 logo.SetZ(1);
 track.SetZ(1);
-bar.SetZ(2);
 
+colour = Image("bar.png");
+lines[0] = Sprite();
+lines[1] = Sprite();
+lines[0].SetZ(2);
+lines[1].SetZ(2);
+
+# How far an end of a line is on the track, from 0 to 1, when it moves between two times
+fun travel(now, from, to) {
+  part = (now - from) / (to - from);
+  if (part < 0) part = 0;
+  if (part > 1) part = 1;
+  return part * part * (3 - 2 * part);
+}
+
+fun draw_line(line, head, tail) {
+  size = Math.Int((head - tail) * long);
+  if (size < 1) {
+    line.SetOpacity(0);
+    return;
+  }
+  start = Math.Int(tail * long);
+  if (way < 0) start = long - start - size;
+  if (is_upright) {
+    line.SetImage(colour.Scale(thin, size));
+    line.SetX(track_x);
+    line.SetY(track_y + start);
+  } else {
+    line.SetImage(colour.Scale(size, thin));
+    line.SetX(track_x + start);
+    line.SetY(track_y);
+  }
+  line.SetOpacity(1);
+}
+
+# In milliseconds. The head of a line leaves before its tail: this is what stretches it.
 time = 0;
 fun refresh() {
-  time += 0.03;
-  place = (long - part) * (0.5 - 0.5 * Math.Cos(time));
-  if (turn == 90 || turn == 270) bar.SetY(center_y - long / 2 + place);
-  else bar.SetX(center_x - long / 2 + place);
+  global.time += 20;
+  if (global.time >= 1800) global.time = 0;
+  now = global.time;
+  draw_line(lines[0], travel(now, 0, 750), travel(now, 333, 1183));
+  draw_line(lines[1], travel(now, 1000, 1567), travel(now, 1267, 1800));
 }
 Plymouth.SetRefreshFunction(refresh);
 
