@@ -23,9 +23,10 @@ jobs:
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - run: shellcheck -x image/entrypoint.sh scripts/*.sh helm/package.sh cli/gadia tests/*.sh helm/gadia/files/*.sh
+      - run: shellcheck -x image/entrypoint.sh scripts/*.sh helm/package.sh cli/gadia display/gadia-display tests/*.sh helm/gadia/files/*.sh
       - run: tests/build.sh
       - run: tests/release-list.sh
+      - run: tests/display.sh
       - name: Build the image
         if: ${{ !inputs.published }}
         run: scripts/build.sh
