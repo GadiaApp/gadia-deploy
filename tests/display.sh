@@ -21,6 +21,7 @@ cat >"$work/bin/curl" <<END
 case "\${*: -1}" in
   https://gadia.example.fr/api/school) cat "$work/school.json" ;;
   https://gadia.example.fr/api/display) cat "$work/code" ;;
+  https://api.github.com/*) cat "$work/releases" ;;
   */releases/latest) cat "$work/latest" ;;
   */releases/download/*) echo "\${*: -1}" >>"$work/downloads" && cp "$work/published/\$(basename "\${*: -1}")" "\${*: -2:1}" ;;
   *) exit 9 ;;
@@ -253,6 +254,28 @@ if update; then fail "a broken version is kept"; fi
 : >"$work/downloads"
 update || fail "a refused version is an error every night"
 [ ! -s "$work/downloads" ] || fail "a refused version is downloaded again"
+
+# The release candidates, only for who asks for them
+echo 0 >"$work/restarts"
+list() { printf '{"tag_name":"%s","draft":false}\n' "$@" | jq -s . >"$work/releases"; }
+publish 0.3.0-rc.10
+list v0.3.0-rc.9 v0.3.0-rc.10 v0.2.9 latest
+cp "$work/ready" "$app/gadia-display"
+update || fail "the update fails: $(cat "$work/log")"
+[ "$(installed)" = 0.1.0-rc.7 ] || fail "a release candidate is installed without being asked for"
+echo --candidate >>"$app/options"
+update || fail "the update fails: $(cat "$work/log")"
+[ "$(installed)" = 0.3.0-rc.10 ] || fail "the last release candidate is not installed"
+grep -qx -- --candidate "$app/options" || fail "the update forgets the release candidates"
+sed "s/^\(COSIGN_[A-Z0-9]*\)=.*/\1=$sum/" "$app/gadia-display" >"$work/ready"
+cp "$work/ready" "$app/gadia-display"
+publish 0.3.0
+list v0.3.0-rc.10 v0.3.0
+update || fail "the update fails: $(cat "$work/log")"
+[ "$(installed)" = 0.3.0 ] || fail "the final version does not come after its candidates"
+echo '{"message":"rate limit"}' >"$work/releases"
+update || fail "an answer that is not a list is an error"
+[ "$(installed)" = 0.3.0 ] || fail "changed without a list"
 
 display/gadia-display remove >/dev/null
 [ ! -e "$app/browser" ] || fail "still there after its removal"

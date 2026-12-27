@@ -98,6 +98,21 @@ for former in "$first" "$second"; do
   if docker image inspect "$former" >/dev/null 2>&1; then fail "the former image should be removed"; fi
 done
 available ""
+
+echo "5. The release candidates, only when they are asked for"
+export GADIA_CANDIDATES_URL=http://$address:8080/
+release() { printf '{"tag_name":"%s","draft":%s}' "$1" "$2"; }
+list "[$(release v0.12.0-rc.2 false),$(release v0.12.0-rc.10 false),$(release v0.13.0-rc.1 true),$(release nightly false)]"
+refused "ghcr.io/gadiaapp/gadia:0.12.0-rc.10 est introuvable" update --yes --candidate
+grep -q "version d'essai" "$work/out" || fail "it should say what a release candidate is"
+list "[$(release v0.10.0 false),$(release v0.10.0-rc.3 false)]"
+gadia update --yes --candidate || fail "nothing newer is not an error"
+grep -q "déjà à jour" "$work/out" || fail "nothing should be proposed"
+for bad in "" '{"message":"rate limit"}'; do
+  list "$bad"
+  refused "versions d'essai" update --yes --candidate
+done
+refused "pas les deux" update --yes --candidate --image "$third"
 clean
 
 echo "OK"
