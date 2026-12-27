@@ -128,7 +128,8 @@ jobs:
         run: |
           mkdir /tmp/release
           scripts/bundle.sh "$IMAGE@$DIGEST" /tmp/release/gadia
-          cp display/gadia-display /tmp/release/gadia-display
+          sed "s/^VERSION=dev$/VERSION=$VERSION/" display/gadia-display >/tmp/release/gadia-display
+          grep -qx "VERSION=$VERSION" /tmp/release/gadia-display
           for arch in amd64 arm64; do scripts/sbom.sh "$IMAGE@$DIGEST" "$arch" >"/tmp/release/gadia-$arch.spdx.json"; done
           case "$VERSION" in
             *-rc.*) ;; # never proposed to schools
