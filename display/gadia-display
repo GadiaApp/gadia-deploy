@@ -20,7 +20,9 @@ Utilisation : gadia-display <commande>
   install   Prépare cet appareil
             --url U        adresse de Gadia, par exemple https://gadia.mon-lycee.fr
             --rotate R     0, 90, 180 ou 270 degrés, pour un écran en portrait
+            --allow-terminal   Ctrl + Alt + F2 ouvre un terminal, pour un dépannage
   status    Dit si l'écran fonctionne
+  report    Affiche la durée de chaque étape du démarrage
   remove    Enlève tout, y compris le lien avec Gadia
 END
 }
@@ -414,6 +416,20 @@ Plymouth.SetDisplayMessageFunction(show_message);
 END
 }
 
+# Shows the picture for a few seconds. One that does not open or close would hold the start of
+# the device: it is only used after this.
+splash_works() {
+  systemctl stop gadia-display.service
+  plymouth-set-default-theme gadia
+  plymouthd --mode=boot --tty=tty1 || return 1
+  if timeout 10 plymouth show-splash && sleep "${GADIA_DISPLAY_WAIT:-4}" &&
+    timeout 10 plymouth quit && ! timeout 5 plymouth --ping; then
+    return 0
+  fi
+  pkill -9 plymouthd || true
+  return 1
+}
+
 # Adds the words that hide the texts of the start, and keeps the former line to give it back.
 # A mistake here could stop the device from starting: the file is only replaced once it is whole.
 hide_boot_texts() {
@@ -480,6 +496,10 @@ if [ "\$rotate" != 0 ]; then
     wlr-randr --output "\$output" --transform "\$rotate"
   done
 fi
+# The screen stays black until the browser has drawn its window, which then covers the logo
+if command -v imv-wayland >/dev/null; then
+  timeout 90 imv-wayland -f -b f4f2ee -s none /opt/gadia-display/logo.png >/dev/null 2>&1 &
+fi
 browser=\$(command -v chromium || command -v chromium-browser)
 exec "\$browser" --kiosk --ozone-platform=wayland --no-first-run --noerrdialogs \\
   --disable-infobars --disable-session-crashed-bubble --lang=fr \\
@@ -491,13 +511,16 @@ END
 
 # Starts the browser. When it cannot, the exit code tells the reason to "problem".
 write_start() {
-  cat >"$APP/start" <<'END'
+  cat >"$APP/start" <<END
 #!/usr/bin/env bash
 set -euo pipefail
+options=(-d $1)
+END
+  cat >>"$APP/start" <<'END'
 [ -n "${XDG_RUNTIME_DIR:-}" ] || exit 11
 start=$SECONDS
 status=0
-XCURSOR_PATH=/opt/gadia-display/cursors cage -d -- /opt/gadia-display/browser || status=$?
+XCURSOR_PATH=/opt/gadia-display/cursors cage "${options[@]}" -- /opt/gadia-display/browser || status=$?
 [ "$status" != 0 ] || exit 0
 # A browser that worked for a while starts again at once
 [ $((SECONDS - start)) -lt 60 ] || exit 1
@@ -526,8 +549,10 @@ draw() {
   plymouth show-splash
   plymouth display-message --text="$text"$'\n'"$advice"
 }
-draw 2>/dev/null ||
+draw 2>/dev/null || {
+  setfont -C "$screen" Lat15-TerminusBold32x16 2>/dev/null || true
   printf '\033[2J\033[H\033[?25l\n\n\n   Gadia\n\n   %s\n   %s\n' "$text" "$advice" >"$screen"
+}
 sleep "$wait"
 plymouth quit --retain-splash 2>/dev/null || true
 END
@@ -569,14 +594,10 @@ After=plymouth-quit-wait.service
 User=$ACCOUNT
 PAMName=login
 TTYPath=/dev/tty1
-TTYReset=yes
-TTYVHangup=yes
 StandardInput=tty-fail
 StandardOutput=journal
 StandardError=journal
 StateDirectory=gadia-display
-# Large letters, when the messages can only be shown on the console
-ExecStartPre=-+/usr/bin/setfont -C /dev/tty1 Lat15-TerminusBold32x16
 ExecStart=/opt/gadia-display/start
 ExecStopPost=-+/opt/gadia-display/problem
 # After a crash of the browser, and as often as needed
@@ -638,8 +659,13 @@ check_server() {
 }
 
 install_display() {
-  local url='' rotate=0
+  local url='' rotate=0 terminal=''
   while [ $# -gt 0 ]; do
+    if [ "$1" = --allow-terminal ]; then
+      terminal=-s
+      shift
+      continue
+    fi
     [ $# -ge 2 ] || fail "il manque la valeur de $1."
     case "$1" in
       --url) url=$2 ;;
@@ -656,7 +682,7 @@ install_display() {
   export DEBIAN_FRONTEND=noninteractive
   apt-get update -q
   apt-get install -qy --no-install-recommends cage chromium wlr-randr fonts-dejavu-core curl jq \
-    plymouth plymouth-label
+    plymouth plymouth-label imv
   id "$ACCOUNT" >/dev/null 2>&1 ||
     useradd --system --create-home --home-dir /var/lib/gadia-display \
       --shell /usr/sbin/nologin --groups video,render,input "$ACCOUNT"
@@ -671,16 +697,22 @@ install_display() {
   write_problem
   write_policy
   hide_pointer
-  write_start
+  write_start "$terminal"
   write_session
   write_units
   systemctl daemon-reload
   systemctl set-default multi-user.target
   systemctl enable --now gadia-display-restart.timer
   systemctl enable gadia-display.service
+  if splash_works 2>/dev/null; then
+    plymouth-set-default-theme -R gadia
+    hide_boot_texts
+  else
+    show_boot_texts
+    plymouth-set-default-theme -R --reset || true
+    echo "Attention : le logo du démarrage ne marche pas ici. Les textes du système restent." >&2
+  fi
   systemctl restart gadia-display.service
-  plymouth-set-default-theme -R gadia
-  hide_boot_texts
   check_server "${url%/}"
   if timeout 10 loginctl list-sessions >/dev/null 2>&1; then
     echo "C'est prêt. L'écran affiche un code : recopiez-le dans Gadia, page « Écrans »."
@@ -696,6 +728,16 @@ show_status() {
     echo "L'écran est arrêté. Pour savoir pourquoi : journalctl -u gadia-display -n 50"
     return 1
   fi
+}
+
+# In seconds since the start of the device
+report() {
+  systemd-analyze
+  systemd-analyze blame --no-pager | head -n 12
+  journalctl --list-boots --no-pager | tail -n 4
+  journalctl -b -o short-monotonic --no-pager -u dbus -u systemd-logind -u polkit \
+    -u NetworkManager-wait-online -u plymouth-start -u plymouth-quit \
+    -u gadia-display-session -u gadia-display | tail -n 80
 }
 
 remove_display() {
@@ -718,6 +760,7 @@ remove_display() {
 case "${1:-}" in
   install) shift && install_display "$@" ;;
   status) show_status ;;
+  report) report ;;
   remove) remove_display ;;
   *) usage ;;
 esac

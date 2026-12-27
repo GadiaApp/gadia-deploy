@@ -28,6 +28,7 @@ Pour un écran en portrait, ajouter `--rotate 90` ou `--rotate 270`, et choisir 
 | Commande | Effet |
 |---|---|
 | `bash gadia-display status` | Dit si l'écran fonctionne |
+| `bash gadia-display report` | Affiche la durée de chaque étape du démarrage |
 | `sudo bash gadia-display remove` | Enlève tout, y compris le lien avec Gadia |
 
 ## Ce qui se passe quand…
@@ -53,6 +54,8 @@ Au démarrage, le logo de Gadia et une barre de chargement remplacent les textes
 L'installation change une ligne de `cmdline.txt`, sur la partition de démarrage. L'ancienne est gardée à côté, dans `cmdline.txt.gadia`. Mettre la carte dans un ordinateur, puis remplacer le premier fichier par le second.
 
 Pour lire les textes du démarrage, brancher un clavier et appuyer sur Échap.
+
+Un clavier ne permet pas de quitter l'affichage. Pour un dépannage, réinstaller avec `--allow-terminal` : Ctrl + Alt + F2 ouvre alors un terminal. Réinstaller ensuite sans cette option.
 
 ### Si l'écran montre une erreur
 

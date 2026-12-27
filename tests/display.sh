@@ -8,7 +8,7 @@ work=$(mktemp -d "${TMPDIR:-/tmp}/gadia-display.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 export GADIA_DISPLAY_ROOT=$work/root
 mkdir -p "$work/bin" "$work/root"
-for name in apt-get systemctl useradd userdel udevadm plymouth-set-default-theme; do
+for name in apt-get systemctl useradd userdel udevadm plymouth-set-default-theme plymouthd pkill; do
   printf '#!/usr/bin/env bash\necho "%s $*" >>"%s/calls"\n' "$name" "$work" >"$work/bin/$name"
 done
 cat >"$work/bin/id" <<'END'
@@ -37,6 +37,11 @@ echo 0 >"$work/logind"
 boot=$work/root/boot/firmware
 mkdir -p "$boot"
 echo 'console=serial0,115200 console=tty1 root=PARTUUID=ab-02 rootwait quiet' >"$boot/cmdline.txt"
+cat >"$work/bin/plymouth" <<END
+#!/usr/bin/env bash
+if [ "\$1" = --ping ]; then exit 1; fi
+exit "\$(cat "$work/plymouth" 2>/dev/null || echo 0)"
+END
 printf 401 >"$work/code"
 cat >"$work/bin/busctl" <<END
 #!/usr/bin/env bash
@@ -45,7 +50,7 @@ END
 chmod +x "$work/bin/busctl"
 chmod +x "$work"/bin/*
 answer() { printf '{"success":true,"data":{"name":%s}}' "$1" >"$work/school.json"; }
-export PATH=$work/bin:$PATH
+export PATH=$work/bin:$PATH GADIA_DISPLAY_WAIT=0
 
 fail() {
   echo "FAILED: $1"
@@ -115,6 +120,17 @@ line=$(cat "$boot/cmdline.txt")
 [ "$line" = "console=serial0,115200 console=tty3 root=PARTUUID=ab-02 rootwait quiet splash plymouth.ignore-serial-consoles loglevel=3 logo.nologo vt.global_cursor_default=0" ] ||
   fail "wrong start: $line"
 [ "$(head -c 8 "$app/logo.png" | od -An -tx1 | tr -d ' \n')" = 89504e470d0a1a0a ] || fail "the logo is broken"
+
+# A picture that does not open never holds the start of the device
+echo 1 >"$work/plymouth"
+install >"$work/log"
+grep -q "textes du système restent" "$work/log" || fail "it should tell that there is no picture"
+if grep -q splash "$boot/cmdline.txt"; then fail "a broken picture is used"; fi
+
+# The keyboard only leaves the display when it is asked for
+if grep -q '^options=(-d -s)$' "$app/start"; then fail "the terminal should be closed"; fi
+display/gadia-display install --url https://gadia.example.fr --allow-terminal >/dev/null 2>&1
+grep -q '^options=(-d -s)$' "$app/start" || fail "the terminal should be open"
 
 # What the screen says when it cannot start
 export GADIA_DISPLAY_SCREEN=$work/screen GADIA_DISPLAY_WAIT=0
