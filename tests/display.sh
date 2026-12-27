@@ -8,7 +8,7 @@ work=$(mktemp -d "${TMPDIR:-/tmp}/gadia-display.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 export GADIA_DISPLAY_ROOT=$work/root
 mkdir -p "$work/bin" "$work/root"
-for name in apt-get systemctl useradd userdel; do
+for name in apt-get systemctl useradd userdel udevadm; do
   printf '#!/usr/bin/env bash\necho "%s $*" >>"%s/calls"\n' "$name" "$work" >"$work/bin/$name"
 done
 cat >"$work/bin/id" <<'END'
@@ -82,6 +82,12 @@ bash -n "$app/browser" || fail "the browser script is broken"
 grep -q '^Restart=always$' "$work/root/etc/systemd/system/gadia-display.service" || fail "no restart"
 grep -q 'systemctl restart gadia-display.service' "$work/calls" || fail "not started"
 
+jq -e '.TranslateEnabled == false' "$work/root/etc/chromium/policies/managed/gadia-display.json" >/dev/null ||
+  fail "the browser would offer to translate"
+pointer=$(od -An -v -tx1 "$app/cursors/default/cursors/left_ptr" | tr -d ' \n')
+[ "$pointer" = "58637572100000000000010001000000""0200fdff180000001c000000""240000000200fdff18000000010000000100000001000000""00000000000000000000000000000000" ] ||
+  fail "the pointer is not a transparent pixel: $pointer"
+
 # What the person who installs it reads
 install() { display/gadia-display install --url https://gadia.example.fr 2>&1; }
 install >"$work/log"
@@ -115,4 +121,6 @@ display/gadia-display remove >/dev/null
 [ ! -e "$app/browser" ] || fail "still there after its removal"
 left=$(ls "$work/root/etc/systemd/system")
 [ -z "$left" ] || fail "units left: $left"
+left=$(find "$work/root/etc" "$app/cursors" -type f)
+[ -z "$left" ] || fail "files left: $left"
 echo "OK"

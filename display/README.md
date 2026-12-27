@@ -58,7 +58,7 @@ D'abord, débrancher puis rebrancher l'appareil. Si l'erreur revient :
 ## Sécurité
 
 - L'appareil ne garde qu'un accès à **son** écran : il n'ouvre rien d'autre dans Gadia. S'il est volé, le retirer dans **Écrans** : l'accès s'arrête aussitôt.
-- Ne pas laisser de clavier branché. Changer le mot de passe de départ, et n'activer SSH que si besoin.
+- Ne pas laisser de clavier branché. Une souris est ignorée. Changer le mot de passe de départ, et n'activer SSH que si besoin.
 - Un écran éteint ou sans réseau ne montre pas une alerte. Il complète la sirène et ne la remplace pas.
 
 ## Essai de trois jours

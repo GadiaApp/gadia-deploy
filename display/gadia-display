@@ -7,6 +7,8 @@ set -euo pipefail
 ROOT=${GADIA_DISPLAY_ROOT:-}
 APP=$ROOT/opt/gadia-display
 UNITS=$ROOT/etc/systemd/system
+POLICY=$ROOT/etc/chromium/policies/managed/gadia-display.json
+MOUSE_RULE=$ROOT/etc/udev/rules.d/99-gadia-display.rules
 ACCOUNT=gadia-display
 
 usage() {
@@ -91,6 +93,38 @@ END
   chmod 755 "$APP/refresh"
 }
 
+# Nobody is there to close a window of the browser
+write_policy() {
+  mkdir -p "$(dirname "$POLICY")"
+  cat >"$POLICY" <<'END'
+{
+  "TranslateEnabled": false,
+  "PasswordManagerEnabled": false,
+  "DefaultNotificationsSetting": 2,
+  "DefaultGeolocationSetting": 2,
+  "DefaultBrowserSettingEnabled": false,
+  "BrowserSignin": 0
+}
+END
+}
+
+# The pointer is drawn under the browser, which cannot always hide it: it becomes a single
+# transparent pixel, in the Xcursor format, and the mice are ignored.
+hide_pointer() {
+  local folder=$APP/cursors/default/cursors
+  mkdir -p "$folder" "$(dirname "$MOUSE_RULE")"
+  {
+    printf 'Xcur\x10\0\0\0\0\0\x01\0\x01\0\0\0'
+    printf '\x02\0\xfd\xff\x18\0\0\0\x1c\0\0\0'
+    printf '\x24\0\0\0\x02\0\xfd\xff\x18\0\0\0\x01\0\0\0\x01\0\0\0\x01\0\0\0'
+    printf '\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0'
+  } >"$folder/left_ptr"
+  for name in default pointer text; do cp "$folder/left_ptr" "$folder/$name"; done
+  echo 'SUBSYSTEM=="input", ENV{ID_INPUT_MOUSE}=="1", ENV{LIBINPUT_IGNORE_DEVICE}="1"' >"$MOUSE_RULE"
+  udevadm control --reload
+  udevadm trigger --subsystem-match=input
+}
+
 write_browser() {
   cat >"$APP/browser" <<END
 #!/usr/bin/env bash
@@ -103,7 +137,7 @@ if [ "\$rotate" != 0 ]; then
 fi
 browser=\$(command -v chromium || command -v chromium-browser)
 exec "\$browser" --kiosk --ozone-platform=wayland --no-first-run --noerrdialogs \\
-  --disable-infobars --disable-session-crashed-bubble --disable-features=Translate \\
+  --disable-infobars --disable-session-crashed-bubble --lang=fr \\
   --password-store=basic --user-data-dir=/var/lib/gadia-display/browser \\
   file:///opt/gadia-display/wait.html
 END
@@ -133,7 +167,7 @@ say "L'écran démarre…"
 [ -n "${XDG_RUNTIME_DIR:-}" ] || give_up "L'appareil n'ouvre pas sa session (erreur 1)."
 start=$SECONDS
 status=0
-cage -d -- /opt/gadia-display/browser || status=$?
+XCURSOR_PATH=/opt/gadia-display/cursors cage -d -- /opt/gadia-display/browser || status=$?
 [ "$status" != 0 ] || exit 0
 # A browser that worked for a while starts again at once
 [ $((SECONDS - start)) -lt 60 ] || exit 1
@@ -264,6 +298,8 @@ install_display() {
   write_refresh
   "$APP/refresh"
   write_browser "$rotate"
+  write_policy
+  hide_pointer
   write_start
   write_session
   write_units
@@ -294,7 +330,8 @@ remove_display() {
   systemctl disable --now gadia-display.service gadia-display-restart.timer || true
   rm -f "$UNITS/gadia-display.service" "$UNITS/gadia-display-restart.service" \
     "$UNITS/gadia-display-restart.timer" "$APP/wait.html" "$APP/browser" "$APP/start" "$APP/session" \
-    "$UNITS/gadia-display-session.service" \
+    "$UNITS/gadia-display-session.service" "$POLICY" "$MOUSE_RULE" \
+    "$APP"/cursors/default/cursors/{left_ptr,default,pointer,text} \
     "$APP/refresh" "$APP/address" "$APP/name"
   systemctl daemon-reload
   if id "$ACCOUNT" >/dev/null 2>&1; then userdel --remove "$ACCOUNT"; fi
