@@ -1,0 +1,205 @@
+#!/usr/bin/env bash
+# Turns a Raspberry Pi into an information display of Gadia: at each start, a browser
+# opens the page /ecran on the whole screen. Made for Raspberry Pi OS Lite.
+set -euo pipefail
+
+# Another folder than "/" is only for the tests
+ROOT=${GADIA_DISPLAY_ROOT:-}
+APP=$ROOT/opt/gadia-display
+UNITS=$ROOT/etc/systemd/system
+ACCOUNT=gadia-display
+
+usage() {
+  cat <<'END'
+Utilisation : gadia-display <commande>
+
+  install   Prépare cet appareil
+            --url U        adresse de Gadia, par exemple https://gadia.mon-lycee.fr
+            --school N     nom affiché en attendant le réseau
+            --rotate R     0, 90, 180 ou 270 degrés, pour un écran en portrait
+  status    Dit si l'écran fonctionne
+  remove    Enlève tout, y compris le lien avec Gadia
+END
+}
+
+fail() {
+  echo "Erreur : $1" >&2
+  exit 1
+}
+
+need_root() {
+  [ -n "$ROOT" ] || [ "$(id -u)" = 0 ] || fail "lancez cette commande avec sudo."
+}
+
+# The address goes in a page and in a file read by a shell: only plain signs pass
+check_url() {
+  [[ $1 =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?/?$ ]] ||
+    fail "l'adresse doit commencer par https:// et ne contenir que le domaine."
+}
+
+escape_html() {
+  local text=$1
+  text=${text//&/&amp;}
+  text=${text//</&lt;}
+  text=${text//>/&gt;}
+  printf '%s' "$text"
+}
+
+# Shown from the device itself while the server does not answer. A picture only loads when
+# Gadia really answers: the error page of a proxy is not enough.
+write_page() {
+  local url=$1 school=$2
+  cat >"$APP/wait.html" <<END
+<!doctype html>
+<html lang="fr">
+<meta charset="utf-8" />
+<title>Gadia</title>
+<style>
+  body { display: grid; place-content: center; gap: 2vh; height: 100vh; margin: 0;
+    font-family: sans-serif; text-align: center; color: #262421; background: #f4f2ee; cursor: none; }
+  h1 { margin: 0; font-size: 7vmin; }
+  p { margin: 0; font-size: 4vmin; }
+</style>
+<h1>$(escape_html "$school")</h1>
+<p>En attente du réseau…</p>
+<script>
+  const address = "$url";
+  function look() {
+    const picture = new Image();
+    picture.onload = () => location.replace(address + "/ecran");
+    picture.onerror = () => setTimeout(look, 5000);
+    picture.src = address + "/favicon.svg?" + Date.now();
+  }
+  look();
+</script>
+</html>
+END
+}
+
+write_browser() {
+  cat >"$APP/browser" <<END
+#!/usr/bin/env bash
+set -euo pipefail
+rotate=$1
+if [ "\$rotate" != 0 ]; then
+  wlr-randr | awk '/^[^ ]/ {print \$1}' | while read -r output; do
+    wlr-randr --output "\$output" --transform "\$rotate"
+  done
+fi
+browser=\$(command -v chromium || command -v chromium-browser)
+exec "\$browser" --kiosk --ozone-platform=wayland --no-first-run --noerrdialogs \\
+  --disable-infobars --disable-session-crashed-bubble --disable-features=Translate \\
+  --password-store=basic --user-data-dir=/var/lib/gadia-display/browser \\
+  file:///opt/gadia-display/wait.html
+END
+  chmod 755 "$APP/browser"
+}
+
+write_units() {
+  mkdir -p "$UNITS"
+  cat >"$UNITS/gadia-display.service" <<END
+[Unit]
+Description=Information display of Gadia
+After=systemd-user-sessions.service getty@tty1.service
+Conflicts=getty@tty1.service
+
+[Service]
+User=$ACCOUNT
+PAMName=login
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+StandardInput=tty-fail
+StandardOutput=journal
+StandardError=journal
+StateDirectory=gadia-display
+ExecStart=/usr/bin/cage -d -- /opt/gadia-display/browser
+# After a crash of the browser, and as often as needed
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+END
+  cat >"$UNITS/gadia-display-restart.service" <<END
+[Unit]
+Description=Start the display of Gadia again
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemctl try-restart gadia-display.service
+END
+  cat >"$UNITS/gadia-display-restart.timer" <<END
+[Unit]
+Description=Start the display of Gadia again every night
+
+[Timer]
+OnCalendar=*-*-* 04:30:00
+RandomizedDelaySec=15min
+
+[Install]
+WantedBy=timers.target
+END
+}
+
+install_display() {
+  local url='' school='Gadia' rotate=0
+  while [ $# -gt 0 ]; do
+    [ $# -ge 2 ] || fail "il manque la valeur de $1."
+    case "$1" in
+      --url) url=$2 ;;
+      --school) school=$2 ;;
+      --rotate) rotate=$2 ;;
+      *) fail "option inconnue : $1" ;;
+    esac
+    shift 2
+  done
+  [ -n "$url" ] || fail "indiquez l'adresse de Gadia avec --url."
+  check_url "$url"
+  case "$rotate" in 0 | 90 | 180 | 270) ;; *) fail "--rotate vaut 0, 90, 180 ou 270." ;; esac
+  need_root
+
+  export DEBIAN_FRONTEND=noninteractive
+  apt-get update -q
+  apt-get install -qy --no-install-recommends cage chromium wlr-randr fonts-dejavu-core
+  id "$ACCOUNT" >/dev/null 2>&1 ||
+    useradd --system --create-home --home-dir /var/lib/gadia-display \
+      --shell /usr/sbin/nologin --groups video,render,input "$ACCOUNT"
+
+  mkdir -p "$APP"
+  write_page "${url%/}" "$school"
+  write_browser "$rotate"
+  write_units
+  systemctl daemon-reload
+  systemctl set-default multi-user.target
+  systemctl enable --now gadia-display-restart.timer
+  systemctl enable gadia-display.service
+  systemctl restart gadia-display.service
+  echo "C'est prêt. L'écran affiche un code : recopiez-le dans Gadia, page « Écrans »."
+}
+
+show_status() {
+  if systemctl is-active --quiet gadia-display.service; then
+    echo "L'écran fonctionne."
+  else
+    echo "L'écran est arrêté. Pour savoir pourquoi : journalctl -u gadia-display -n 50"
+    return 1
+  fi
+}
+
+remove_display() {
+  need_root
+  systemctl disable --now gadia-display.service gadia-display-restart.timer || true
+  rm -f "$UNITS/gadia-display.service" "$UNITS/gadia-display-restart.service" \
+    "$UNITS/gadia-display-restart.timer" "$APP/wait.html" "$APP/browser"
+  systemctl daemon-reload
+  if id "$ACCOUNT" >/dev/null 2>&1; then userdel --remove "$ACCOUNT"; fi
+  echo "L'écran est enlevé. Retirez-le aussi dans Gadia, page « Écrans »."
+}
+
+case "${1:-}" in
+  install) shift && install_display "$@" ;;
+  status) show_status ;;
+  remove) remove_display ;;
+  *) usage ;;
+esac
