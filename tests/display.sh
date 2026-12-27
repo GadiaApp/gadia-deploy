@@ -25,8 +25,14 @@ case "\${*: -1}" in
 esac
 END
 printf '#!/usr/bin/env bash\nshift\nexec "$@"\n' >"$work/bin/timeout"
-printf '#!/usr/bin/env bash\nexit "$(cat "%s/logind")"\n' "$work" >"$work/bin/loginctl"
-printf '#!/usr/bin/env bash\nexit "$(cat "%s/cage")"\n' "$work" >"$work/bin/cage"
+cat >"$work/bin/loginctl" <<END
+#!/usr/bin/env bash
+exit "\$(cat "$work/logind")"
+END
+cat >"$work/bin/cage" <<END
+#!/usr/bin/env bash
+exit "\$(cat "$work/cage")"
+END
 echo 0 >"$work/logind"
 printf 401 >"$work/code"
 cat >"$work/bin/busctl" <<END
