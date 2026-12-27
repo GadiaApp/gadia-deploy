@@ -8,7 +8,7 @@ work=$(mktemp -d "${TMPDIR:-/tmp}/gadia-display.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 export GADIA_DISPLAY_ROOT=$work/root
 mkdir -p "$work/bin" "$work/root"
-for name in apt-get systemctl useradd userdel udevadm plymouth-set-default-theme plymouthd pkill; do
+for name in apt-get dpkg dpkg-query useradd userdel udevadm plymouth-set-default-theme plymouthd pkill; do
   printf '#!/usr/bin/env bash\necho "%s $*" >>"%s/calls"\n' "$name" "$work" >"$work/bin/$name"
 done
 cat >"$work/bin/id" <<'END'
@@ -21,6 +21,8 @@ cat >"$work/bin/curl" <<END
 case "\${*: -1}" in
   https://gadia.example.fr/api/school) cat "$work/school.json" ;;
   https://gadia.example.fr/api/display) cat "$work/code" ;;
+  */releases/latest) cat "$work/latest" ;;
+  */releases/download/*) echo "\${*: -1}" >>"$work/downloads" && cp "$work/published/\$(basename "\${*: -1}")" "\${*: -2:1}" ;;
   *) exit 9 ;;
 esac
 END
@@ -33,6 +35,12 @@ cat >"$work/bin/cage" <<END
 #!/usr/bin/env bash
 exit "\$(cat "$work/cage")"
 END
+cat >"$work/bin/systemctl" <<END
+#!/usr/bin/env bash
+echo "systemctl \$*" >>"$work/calls"
+if [ "\$1" = show ]; then cat "$work/restarts"; fi
+END
+echo 0 >"$work/restarts"
 echo 0 >"$work/logind"
 boot=$work/root/boot/firmware
 mkdir -p "$boot"
@@ -149,11 +157,66 @@ EXIT_STATUS=0 "$app/problem"
 echo 0 >"$work/cage"
 XDG_RUNTIME_DIR=/run "$app/start" || fail "it should start"
 
+# The updates of every night
+grep -q 'systemctl enable --now .*gadia-display-update.timer' "$work/calls" || fail "no updates"
+mkdir "$work/published"
+publish() {
+  echo "https://github.com/GadiaApp/gadia-deploy/releases/tag/v$1" >"$work/latest"
+  sed "s/^VERSION=dev$/VERSION=$1/" display/gadia-display >"$work/published/gadia-display"
+  echo signature >"$work/published/gadia-display.sigstore.json"
+}
+installed() { sed -n 's/^VERSION=//p' "$app/gadia-display"; }
+update() { bash "$app/gadia-display" update >"$work/log" 2>&1; }
+cat >"$work/published/cosign" <<END
+#!/usr/bin/env bash
+echo "\$*" >>"$work/checks"
+exit "\$(cat "$work/signature")"
+END
+echo 0 >"$work/signature"
+for name in cosign-linux-arm64 cosign-linux-amd64; do cp "$work/published/cosign" "$work/published/$name"; done
+publish 0.1.0
+update || fail "the update of the sources: $(cat "$work/log")"
+[ "$(installed)" = dev ] || fail "a copy of the sources replaced itself"
+grep -q '^apt-get upgrade' "$work/calls" || fail "the system is not updated"
+
+sum=$( (sha256sum "$work/published/cosign" 2>/dev/null || shasum -a 256 "$work/published/cosign") | cut -d' ' -f1)
+use() {
+  sed -e "s/^VERSION=dev$/VERSION=$1/" display/gadia-display >"$work/used"
+  bash "$work/used" install --url https://gadia.example.fr --rotate 270 --allow-terminal >/dev/null 2>&1
+}
+use 0.1.0-rc.7
+if update; then fail "a checking tool that is not the known one is used"; fi
+[ "$(installed)" = 0.1.0-rc.7 ] || fail "changed without a check"
+sed "s/^\(COSIGN_[A-Z0-9]*\)=.*/\1=$sum/" "$app/gadia-display" >"$work/ready"
+cp "$work/ready" "$app/gadia-display"
+echo 1 >"$work/signature"
+if update; then fail "a wrong signature is accepted"; fi
+[ "$(installed)" = 0.1.0-rc.7 ] || fail "changed with a wrong signature"
+echo 0 >"$work/signature"
+update || fail "the update fails: $(cat "$work/log")"
+[ "$(installed)" = 0.1.0 ] || fail "not updated"
+grep -q 'release.yml@refs/tags/v0.1.0 ' "$work/checks" || fail "the signature is checked for another version"
+grep -q '^rotate=270$' "$app/browser" || fail "the update forgets the rotation"
+grep -q '^options=(-d -s)$' "$app/start" || fail "the update forgets the terminal"
+publish 0.0.9
+update
+[ "$(installed)" = 0.1.0 ] || fail "an older version is installed"
+
+# A version that does not work here leaves, and is not tried again
+cp "$work/ready" "$app/gadia-display"
+publish 0.2.0
+echo 3 >"$work/restarts"
+if update; then fail "a broken version is kept"; fi
+[ "$(installed)" = 0.1.0-rc.7 ] || fail "the former version is not back"
+: >"$work/downloads"
+update || fail "a refused version is an error every night"
+[ ! -s "$work/downloads" ] || fail "a refused version is downloaded again"
+
 display/gadia-display remove >/dev/null
 [ ! -e "$app/browser" ] || fail "still there after its removal"
 left=$(find "$work/root/etc/systemd/system" -type f)
 [ -z "$left" ] || fail "units left: $left"
-left=$(find "$work/root/etc" "$work/root/usr" "$app/cursors" -type f)
+left=$(find "$work/root/etc" "$work/root/usr" "$app" ! -type d)
 [ -z "$left" ] || fail "files left: $left"
 grep -qx 'console=serial0,115200 console=tty1 root=PARTUUID=ab-02 rootwait quiet' "$boot/cmdline.txt" ||
   fail "the former start is not back"

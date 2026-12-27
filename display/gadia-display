@@ -12,6 +12,17 @@ MOUSE_RULE=$ROOT/etc/udev/rules.d/99-gadia-display.rules
 THEME=$ROOT/usr/share/plymouth/themes/gadia
 BOOT=$ROOT/boot/firmware
 ACCOUNT=gadia-display
+COMMAND=$ROOT/usr/local/bin/gadia-display
+
+# Written by the release. A copy taken from the sources never replaces itself.
+VERSION=dev
+RELEASES=https://github.com/GadiaApp/gadia-deploy/releases
+SIGNED_BY=https://github.com/GadiaApp/gadia-deploy/.github/workflows/release.yml@refs/tags/v
+SIGNED_FOR=https://token.actions.githubusercontent.com
+# The version of cli/signature.sh
+COSIGN=https://github.com/sigstore/cosign/releases/download/v3.1.7
+COSIGN_ARM64=c84ae4e7cf6e53144927a255cc74f160d737d916332d2e78eec681ec33b90977
+COSIGN_AMD64=51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe
 
 usage() {
   cat <<'END'
@@ -22,6 +33,7 @@ Utilisation : gadia-display <commande>
             --rotate R     0, 90, 180 ou 270 degrés, pour un écran en portrait
             --allow-terminal   Ctrl + Alt + F2 ouvre un terminal, pour un dépannage
   status    Dit si l'écran fonctionne
+  update    Met à jour l'appareil. Il le fait déjà seul chaque nuit
   report    Affiche la durée de chaque étape du démarrage
   remove    Enlève tout, y compris le lien avec Gadia
 END
@@ -647,6 +659,145 @@ WantedBy=timers.target
 END
 }
 
+write_update_units() {
+  cat >"$UNITS/gadia-display-update.service" <<END
+[Unit]
+Description=Update the display of Gadia and its system
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+Nice=10
+IOSchedulingClass=idle
+ExecStart=/opt/gadia-display/gadia-display update
+END
+  # A device without power at night does it once it is back
+  cat >"$UNITS/gadia-display-update.timer" <<END
+[Unit]
+Description=Update the display of Gadia and its system every night
+
+[Timer]
+OnCalendar=*-*-* 02:30:00
+RandomizedDelaySec=1h
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+END
+}
+
+# Keeps this script with the options of the installation, for the updates. The running
+# script is replaced by a new file: bash still reads the old one.
+keep_command() {
+  mkdir -p "$(dirname "$COMMAND")"
+  if ! [ "$0" -ef "$APP/gadia-display" ]; then
+    cp "$0" "$APP/gadia-display.new"
+    chmod 755 "$APP/gadia-display.new"
+    mv "$APP/gadia-display.new" "$APP/gadia-display"
+  fi
+  ln -sf /opt/gadia-display/gadia-display "$COMMAND"
+  printf '%s\n' "$@" >"$APP/options"
+}
+
+# is_newer <version> <other>: 0.1.0 is newer than 0.1.0-rc.2
+is_newer() {
+  [ "$1" != "$2" ] && [ "$(printf '%s\n' "${1/-rc./~rc.}" "${2/-rc./~rc.}" | sort -V | tail -n 1)" = "${1/-rc./~rc.}" ]
+}
+
+# The last version that somebody has published, or nothing. Release candidates are left out.
+latest_version() {
+  local address
+  address=$(curl -fsSLI -o /dev/null -w '%{url_effective}' --max-time 30 "$RELEASES/latest") || return 0
+  [[ $address =~ /tag/v([0-9]+\.[0-9]+\.[0-9]+)$ ]] || return 0
+  echo "${BASH_REMATCH[1]}"
+}
+
+# Downloads the tool that checks the signatures, once, and only as it is known here
+get_cosign() {
+  local name sum
+  case "$(uname -m)" in
+    aarch64 | arm64) name=cosign-linux-arm64 sum=$COSIGN_ARM64 ;;
+    x86_64) name=cosign-linux-amd64 sum=$COSIGN_AMD64 ;;
+    *) return 1 ;;
+  esac
+  if echo "$sum  $APP/cosign" | sha256sum -c - >/dev/null 2>&1; then return 0; fi
+  curl -fsSL --max-time 900 -o "$APP/cosign.new" "$COSIGN/$name" || return 1
+  echo "$sum  $APP/cosign.new" | sha256sum -c - >/dev/null || return 1
+  chmod 755 "$APP/cosign.new"
+  mv "$APP/cosign.new" "$APP/cosign"
+}
+
+# get_version <version> <folder>: the signature must name this very version, so that an old
+# script cannot be sent again as a new one
+get_version() {
+  get_cosign || return 1
+  curl -fsSL --max-time 120 -o "$2/gadia-display" "$RELEASES/download/v$1/gadia-display" || return 1
+  curl -fsSL --max-time 120 -o "$2/bundle" "$RELEASES/download/v$1/gadia-display.sigstore.json" || return 1
+  HOME=$2 "$APP/cosign" verify-blob --bundle "$2/bundle" --certificate-identity "$SIGNED_BY$1" \
+    --certificate-oidc-issuer "$SIGNED_FOR" "$2/gadia-display" >/dev/null 2>&1
+}
+
+is_working() { systemctl is-active --quiet gadia-display.service; }
+
+# The service starts again by itself: a display that fails is active only for a moment
+stays_working() {
+  sleep "${GADIA_DISPLAY_WAIT:-90}"
+  is_working && [ "$(systemctl show -p NRestarts --value gadia-display.service)" = 0 ]
+}
+
+# update_command <folder>: installs the last version, and comes back to this one when the
+# display worked before and no longer does. A version that failed is not tried again.
+update_command() {
+  local version option options=() worked=''
+  if [ "$VERSION" = dev ]; then
+    echo "Version de développement : le script ne se remplace pas seul."
+    return 0
+  fi
+  version=$(latest_version)
+  if [ -z "$version" ] || ! is_newer "$version" "$VERSION"; then return 0; fi
+  if [ "$(cat "$APP/refused" 2>/dev/null)" = "$version" ]; then return 0; fi
+  get_version "$version" "$1" || fail "la version $version n'a pas pu être téléchargée et vérifiée. Rien n'a changé."
+  while read -r option; do options+=("$option"); done <"$APP/options"
+  cp "$APP/gadia-display" "$1/former"
+  if is_working; then worked=1; fi
+  if bash "$1/gadia-display" install "${options[@]}" && { [ -z "$worked" ] || stays_working; }; then
+    echo "Le script est passé à la version $version."
+    return 0
+  fi
+  echo "$version" >"$APP/refused"
+  bash "$1/former" install "${options[@]}" || true
+  fail "la version $version ne marche pas sur cet appareil. L'ancienne est remise."
+}
+
+# A power cut can leave a package half installed. New kernels are left out: they would need
+# more packages, and a device that starts matters more than the last kernel.
+update_system() {
+  local before
+  before=$(dpkg-query -W)
+  dpkg --configure -a
+  apt-get update -q
+  apt-get upgrade -qy -o DPkg::Lock::Timeout=600 \
+    -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold
+  apt-get clean
+  if [ "$before" != "$(dpkg-query -W)" ]; then systemctl try-restart gadia-display.service; fi
+}
+
+update_display() {
+  local folder=$APP/new status=0
+  need_root
+  [ -s "$APP/options" ] || fail "l'écran n'est pas installé."
+  export DEBIAN_FRONTEND=noninteractive
+  # One does not wait for the other: a broken package must not hold back a corrected script
+  (update_system) || status=1
+  # A power cut can leave the former one
+  rm -rf "$folder"
+  mkdir "$folder"
+  (update_command "$folder") || status=1
+  rm -rf "$folder"
+  return "$status"
+}
+
 # A display that is not linked is refused with 401. An older Gadia does not know this address.
 check_server() {
   local code
@@ -659,7 +810,7 @@ check_server() {
 }
 
 install_display() {
-  local url='' rotate=0 terminal=''
+  local url='' rotate=0 terminal='' options=("$@")
   while [ $# -gt 0 ]; do
     if [ "$1" = --allow-terminal ]; then
       terminal=-s
@@ -700,9 +851,11 @@ install_display() {
   write_start "$terminal"
   write_session
   write_units
+  write_update_units
+  keep_command "${options[@]}"
   systemctl daemon-reload
   systemctl set-default multi-user.target
-  systemctl enable --now gadia-display-restart.timer
+  systemctl enable --now gadia-display-restart.timer gadia-display-update.timer
   systemctl enable gadia-display.service
   if splash_works 2>/dev/null; then
     plymouth-set-default-theme -R gadia
@@ -722,6 +875,7 @@ install_display() {
 }
 
 show_status() {
+  echo "Version : $VERSION"
   if systemctl is-active --quiet gadia-display.service; then
     echo "L'écran fonctionne."
   else
@@ -742,14 +896,17 @@ report() {
 
 remove_display() {
   need_root
-  systemctl disable --now gadia-display.service gadia-display-restart.timer || true
+  systemctl disable --now gadia-display.service gadia-display-restart.timer \
+    gadia-display-update.timer || true
   rm -f "$UNITS/gadia-display.service" "$UNITS/gadia-display-restart.service" \
     "$UNITS/gadia-display-restart.timer" "$APP/wait.html" "$APP/browser" "$APP/start" "$APP/session" "$APP/problem" \
     "$APP/logo.png" "$UNITS/plymouth-quit.service.d/gadia-display.conf" \
     "$THEME"/{logo.png,track.png,bar.png,gadia.plymouth,gadia.script} \
     "$UNITS/gadia-display-session.service" "$POLICY" "$MOUSE_RULE" \
     "$APP"/cursors/default/cursors/{left_ptr,default,pointer,text} \
-    "$APP/refresh" "$APP/address" "$APP/name"
+    "$APP/refresh" "$APP/address" "$APP/name" "$UNITS"/gadia-display-update.{service,timer} \
+    "$APP/options" "$APP/refused" "$APP/cosign" "$APP/gadia-display" "$COMMAND"
+  rm -rf "$APP/new"
   systemctl daemon-reload
   show_boot_texts
   plymouth-set-default-theme -R --reset || true
@@ -760,6 +917,7 @@ remove_display() {
 case "${1:-}" in
   install) shift && install_display "$@" ;;
   status) show_status ;;
+  update) update_display ;;
   report) report ;;
   remove) remove_display ;;
   *) usage ;;

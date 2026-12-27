@@ -27,9 +27,10 @@ Pour un écran en portrait, ajouter `--rotate 90` ou `--rotate 270`, et choisir 
 
 | Commande | Effet |
 |---|---|
-| `bash gadia-display status` | Dit si l'écran fonctionne |
-| `bash gadia-display report` | Affiche la durée de chaque étape du démarrage |
-| `sudo bash gadia-display remove` | Enlève tout, y compris le lien avec Gadia |
+| `gadia-display status` | Dit si l'écran fonctionne, et sa version |
+| `sudo gadia-display update` | Met à jour tout de suite |
+| `gadia-display report` | Affiche la durée de chaque étape du démarrage |
+| `sudo gadia-display remove` | Enlève tout, y compris le lien avec Gadia |
 
 ## Ce qui se passe quand…
 
@@ -48,6 +49,17 @@ Le nom et le logo de l'établissement viennent de Gadia. L'appareil garde une co
 Le navigateur redémarre aussi chaque nuit vers 4 h 30, et cette copie du nom est mise à jour.
 
 Au démarrage, le logo de Gadia et une barre de chargement remplacent les textes du système.
+
+### Mises à jour
+
+Chaque nuit entre 2 h 30 et 3 h 30, l'appareil met à jour :
+
+- **son système et son navigateur**. Le noyau n'en fait pas partie : `sudo apt full-upgrade`, puis un redémarrage, de temps en temps ;
+- **ce script**, quand une nouvelle version de Gadia est publiée. Sa signature est vérifiée. Si l'écran ne marche plus après, l'ancienne version revient et la nouvelle n'est plus essayée.
+
+Un appareil éteint la nuit le fait après son allumage : l'écran redémarre alors une fois dans la journée. Mieux vaut le laisser branché.
+
+L'appareil doit joindre les dépôts de Raspberry Pi OS (`deb.debian.org`, `archive.raspberrypi.com`), `github.com`, `release-assets.githubusercontent.com` et `tuf-repo-cdn.sigstore.dev`. Sans ces accès, l'écran marche, mais ne se met pas à jour. Pour voir ce qui s'est passé : `journalctl -u gadia-display-update`.
 
 ### Si l'appareil ne démarre plus
 
