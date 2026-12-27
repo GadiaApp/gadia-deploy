@@ -8,7 +8,8 @@ domain: ""
 # DB_USER, DB_PASSWORD, DB_DATABASE, and DB_SSL_CA_BASE64 when the authority of
 # the database is not a public one. With storage.disk=s3, also S3_ACCESS_KEY_ID
 # and S3_SECRET_ACCESS_KEY. To send mail, also SMTP_HOST, SMTP_PORT,
-# SMTP_SECURITY, SMTP_USER, SMTP_PASSWORD and MAIL_FROM.
+# SMTP_SECURITY, SMTP_USER, SMTP_PASSWORD and MAIL_FROM. To calculate the
+# timetable, also SOLVER_URL and SOLVER_KEY.
 secretName: ""
 
 image:

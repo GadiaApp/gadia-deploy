@@ -83,6 +83,21 @@ Ouvrir aussi le port : `networkPolicy.egressPorts: [443, 587]`. Redémarrer, pui
 kubectl -n lycee exec deploy/gadia -c web -- node /app/ace.js mail:check --to=moi@exemple.fr
 ```
 
+### Le solveur
+
+Facultatif : il calcule l'emploi du temps. Ajouter au `Secret` de l'application l'adresse, en `https://`, et la clé données par son responsable :
+
+```bash
+SOLVER_URL=https://solveur.exemple.fr
+SOLVER_KEY=...
+```
+
+Redémarrer, puis essayer :
+
+```bash
+kubectl -n lycee exec deploy/gadia -c web -- node /app/ace.js solver:check
+```
+
 ### À savoir
 
 - **Base de données** : la liaison est chiffrée et le certificat vérifié. Si une autorité privée l'a signé, ajouter `DB_SSL_CA_BASE64` au `Secret` (`base64 < ca.pem | tr -d '\n'`).

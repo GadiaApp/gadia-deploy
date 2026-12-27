@@ -51,7 +51,7 @@ jobs:
         env:
           RESTART_DOCKER: 1
       - run: tests/parallel.sh install.sh standalone.sh signature.sh
-      - run: tests/parallel.sh doctor.sh admin.sh mail.sh
+      - run: tests/parallel.sh doctor.sh admin.sh mail.sh solver.sh
       - name: Backup and restore
         run: >
           tests/parallel.sh backup.sh destinations.sh restore.sh restore-failures.sh
