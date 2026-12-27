@@ -32,7 +32,7 @@ ask_solver() {
     else
       ask_secret "Clé (elle ne s'affiche pas)"
     fi
-    if [[ $answer =~ ^[[:graph:]]{16,500}$ ]]; then break; fi
+    if [[ $answer =~ ^[[:graph:]]+$ ]] && [ ${#answer} -ge 16 ] && [ ${#answer} -le 500 ]; then break; fi
     say "Ce n'est pas une clé du solveur : elle a au moins 16 caractères, sans espace."
   done
   key=$answer
