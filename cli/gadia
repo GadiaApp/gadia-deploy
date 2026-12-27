@@ -70,6 +70,9 @@ Utilisation : gadia <commande>
   mail      Règle le serveur qui envoie les e-mails, et l'essaie
             --test A                   envoie un message d'essai à l'adresse A
             --off                      n'envoie plus d'e-mails
+  solver    Règle le solveur, qui calcule l'emploi du temps, et l'essaie
+            --test                     recommence l'essai
+            --off                      n'utilise plus le solveur
   logs      Affiche les journaux : gadia logs [-f] [web|worker|db|caddy|migrate]
 END
 }
@@ -107,8 +110,12 @@ on_exit() {
 . "$(script_dir)/signature.sh"
 # shellcheck source-path=SCRIPTDIR source=admin.sh
 . "$(script_dir)/admin.sh"
+# shellcheck source-path=SCRIPTDIR source=settings.sh
+. "$(script_dir)/settings.sh"
 # shellcheck source-path=SCRIPTDIR source=mail.sh
 . "$(script_dir)/mail.sh"
+# shellcheck source-path=SCRIPTDIR source=solver.sh
+. "$(script_dir)/solver.sh"
 
 # setting <name>: value written in gadia.env
 setting() {
@@ -765,6 +772,7 @@ doctor() {
 
   report_backups
   report_mail
+  report_solver
   report_admins
 
   if [ "$https" = proxy ]; then
@@ -811,7 +819,7 @@ case "$command" in
     check_docker
     restore "$@"
     ;;
-  start | stop | logs | status | doctor | backup | update | admin | mail)
+  start | stop | logs | status | doctor | backup | update | admin | mail | solver)
     check_docker
     check_installed
     case "$command" in
@@ -836,6 +844,7 @@ case "$command" in
       update) update "$@" ;;
       admin) manage_admins "$@" ;;
       mail) set_mail "$@" ;;
+      solver) set_solver "$@" ;;
     esac
     ;;
   help | -h | --help) usage ;;

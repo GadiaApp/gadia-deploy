@@ -37,6 +37,7 @@ Ensuite :
 | `gadia restore` | Remet en place une sauvegarde |
 | `gadia admin` | Crée un administrateur, ou débloque son compte |
 | `gadia mail` | Règle l'envoi des e-mails |
+| `gadia solver` | Règle le calcul automatique de l'emploi du temps |
 
 ### Le premier administrateur
 
@@ -70,6 +71,16 @@ Pour ne pas finir dans les indésirables, trois réglages du domaine de l'expéd
 - **SPF** : la liste des serveurs qui ont le droit d'envoyer pour ce domaine.
 - **DKIM** : une signature ajoutée par le serveur d'envoi.
 - **DMARC** : ce que doit faire celui qui reçoit un message sans l'un ni l'autre.
+
+### Le solveur
+
+Il est facultatif. Sans lui, l'emploi du temps se construit à la main. Avec lui, « Construire » propose de compléter la grille, et « Aujourd'hui » de déplacer les cours d'un professeur absent. C'est un service à part, qui n'est pas dans ce dépôt : son responsable donne une adresse en `https://` et une clé.
+
+```bash
+sudo gadia solver
+```
+
+La commande essaie l'adresse et la clé, et n'enregistre rien si l'essai échoue. `gadia solver --test` recommence l'essai, `gadia solver --off` arrête de s'en servir. Seul ce serveur appelle le solveur, en sortie et en HTTPS : aucun port n'est à ouvrir. Il n'envoie ni nom, ni adresse, ni motif d'absence.
 
 ### Les fichiers
 
@@ -237,6 +248,7 @@ tests/install.sh           # essaie l'installation
 tests/doctor.sh            # essaie le diagnostic
 tests/admin.sh             # essaie la création des administrateurs
 tests/mail.sh              # essaie le réglage des e-mails
+tests/solver.sh            # essaie le réglage du solveur
 tests/backup.sh            # essaie la sauvegarde
 tests/destinations.sh      # essaie S3, SFTP et la clé de récupération
 tests/restore.sh           # essaie la restauration

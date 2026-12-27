@@ -7,18 +7,9 @@ MAIL_NAMES='SMTP_HOST|SMTP_PORT|SMTP_SECURITY|SMTP_USER|SMTP_PASSWORD|MAIL_FROM'
 
 # try_mail <settings> [address]: leaves the answer in $output
 try_mail() {
-  local code=0 options=()
+  local options=()
   [ -z "${2:-}" ] || options=("--to=$2")
-  output=$(
-    # shellcheck disable=SC2016
-    printf '%s\n' "$1" | compose exec -T -w /app web sh -c '
-      while IFS= read -r line; do [ -z "$line" ] || export "$line"; done
-      export NO_COLOR=1
-      exec node ace.js mail:check "$@"
-    ' sh "${options[@]+"${options[@]}"}" 2>&1
-  ) || code=$?
-  output=$(printf '%s\n' "$output" | sed $'s/\x1b\\[[0-9;]*m//g')
-  return $code
+  try_settings "$1" mail:check "${options[@]+"${options[@]}"}"
 }
 
 # Why the last try failed
@@ -99,18 +90,6 @@ ask_account() {
   [ -n "$password" ] || die "un identifiant sans mot de passe ne suffit pas. Rien n'a changé."
 }
 
-# save_mail <settings>: in one go, and never readable by others
-save_mail() {
-  (
-    umask 077
-    new=$ENV_FILE.new
-    trap 'rm -f "$new"' EXIT
-    { awk 1 "$ENV_FILE" | grep -Ev "^($MAIL_NAMES)=" && printf '%s' "$1"; } >"$new" &&
-      flush "$new" && mv "$new" "$ENV_FILE"
-  ) || die "les réglages n'ont pas pu être écrits dans $ENV_FILE."
-  compose up -d --wait --wait-timeout "$TIMEOUT" --no-deps worker web || not_started
-}
-
 choose_mail() {
   local host port security user password from settings to
   host=$(setting SMTP_HOST) port=$(setting SMTP_PORT) security=$(setting SMTP_SECURITY)
@@ -132,7 +111,7 @@ MAIL_FROM=$from
   say "Essai en cours…"
   try_mail "$settings" "$to" || die "$(mail_problem). Rien n'a été enregistré."
   lock
-  save_mail "$settings"
+  save_settings "$MAIL_NAMES" "$settings"
   say "Les e-mails sont réglés. Un message est parti à $to : vérifiez qu'il est arrivé, et pas dans les indésirables."
 }
 
@@ -160,7 +139,7 @@ set_mail() {
       ;;
     --off)
       lock
-      save_mail ""
+      save_settings "$MAIL_NAMES" ""
       say "Gadia n'envoie plus d'e-mails. Les codes sur papier font le travail."
       ;;
   esac
