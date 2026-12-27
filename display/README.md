@@ -46,6 +46,14 @@ Le nom et le logo de l'établissement viennent de Gadia. L'appareil garde une co
 
 Le navigateur redémarre aussi chaque nuit vers 4 h 30, et cette copie du nom est mise à jour.
 
+Au démarrage, le logo de Gadia et une barre de chargement remplacent les textes du système.
+
+### Si l'appareil ne démarre plus
+
+L'installation change une ligne de `cmdline.txt`, sur la partition de démarrage. L'ancienne est gardée à côté, dans `cmdline.txt.gadia`. Mettre la carte dans un ordinateur, puis remplacer le premier fichier par le second.
+
+Pour lire les textes du démarrage, brancher un clavier et appuyer sur Échap.
+
 ### Si l'écran montre une erreur
 
 D'abord, débrancher puis rebrancher l'appareil. Si l'erreur revient :

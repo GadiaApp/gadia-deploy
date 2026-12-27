@@ -8,7 +8,7 @@ work=$(mktemp -d "${TMPDIR:-/tmp}/gadia-display.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 export GADIA_DISPLAY_ROOT=$work/root
 mkdir -p "$work/bin" "$work/root"
-for name in apt-get systemctl useradd userdel udevadm; do
+for name in apt-get systemctl useradd userdel udevadm plymouth-set-default-theme; do
   printf '#!/usr/bin/env bash\necho "%s $*" >>"%s/calls"\n' "$name" "$work" >"$work/bin/$name"
 done
 cat >"$work/bin/id" <<'END'
@@ -34,6 +34,9 @@ cat >"$work/bin/cage" <<END
 exit "\$(cat "$work/cage")"
 END
 echo 0 >"$work/logind"
+boot=$work/root/boot/firmware
+mkdir -p "$boot"
+echo 'console=serial0,115200 console=tty1 root=PARTUUID=ab-02 rootwait quiet' >"$boot/cmdline.txt"
 printf 401 >"$work/code"
 cat >"$work/bin/busctl" <<END
 #!/usr/bin/env bash
@@ -107,20 +110,35 @@ GADIA_DISPLAY_WAIT=0 "$app/session" || fail "the session is not repaired"
 GADIA_DISPLAY_WAIT=0 "$app/session" || fail "a good session should be left alone"
 [ "$(grep -c "restart systemd-logind" "$work/calls")" = 1 ] || fail "restarted without a reason"
 
+# The start of the device: only the words that miss, on a single line
+line=$(cat "$boot/cmdline.txt")
+[ "$line" = "console=serial0,115200 console=tty3 root=PARTUUID=ab-02 rootwait quiet splash plymouth.ignore-serial-consoles loglevel=3 logo.nologo vt.global_cursor_default=0" ] ||
+  fail "wrong start: $line"
+[ "$(head -c 8 "$app/logo.png" | od -An -tx1 | tr -d ' \n')" = 89504e470d0a1a0a ] || fail "the logo is broken"
+
 # What the screen says when it cannot start
 export GADIA_DISPLAY_SCREEN=$work/screen GADIA_DISPLAY_WAIT=0
-if env -u XDG_RUNTIME_DIR "$app/start" 2>/dev/null; then fail "a start without a session"; fi
+code=0
+env -u XDG_RUNTIME_DIR "$app/start" || code=$?
+EXIT_STATUS=$code "$app/problem" 2>/dev/null
 grep -q "erreur 1" "$work/screen" || fail "the screen does not tell about the session"
 echo 1 >"$work/cage"
-if XDG_RUNTIME_DIR=/run "$app/start" 2>/dev/null; then fail "a start without a screen"; fi
+code=0
+XDG_RUNTIME_DIR=/run "$app/start" || code=$?
+EXIT_STATUS=$code "$app/problem" 2>/dev/null
 grep -q "erreur 2" "$work/screen" || fail "the screen does not tell about the display"
+rm "$work/screen"
+EXIT_STATUS=0 "$app/problem"
+[ ! -e "$work/screen" ] || fail "a problem without a reason"
 echo 0 >"$work/cage"
 XDG_RUNTIME_DIR=/run "$app/start" || fail "it should start"
 
 display/gadia-display remove >/dev/null
 [ ! -e "$app/browser" ] || fail "still there after its removal"
-left=$(ls "$work/root/etc/systemd/system")
+left=$(find "$work/root/etc/systemd/system" -type f)
 [ -z "$left" ] || fail "units left: $left"
-left=$(find "$work/root/etc" "$app/cursors" -type f)
+left=$(find "$work/root/etc" "$work/root/usr" "$app/cursors" -type f)
 [ -z "$left" ] || fail "files left: $left"
+grep -qx 'console=serial0,115200 console=tty1 root=PARTUUID=ab-02 rootwait quiet' "$boot/cmdline.txt" ||
+  fail "the former start is not back"
 echo "OK"

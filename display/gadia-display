@@ -9,6 +9,8 @@ APP=$ROOT/opt/gadia-display
 UNITS=$ROOT/etc/systemd/system
 POLICY=$ROOT/etc/chromium/policies/managed/gadia-display.json
 MOUSE_RULE=$ROOT/etc/udev/rules.d/99-gadia-display.rules
+THEME=$ROOT/usr/share/plymouth/themes/gadia
+BOOT=$ROOT/boot/firmware
 ACCOUNT=gadia-display
 
 usage() {
@@ -61,11 +63,18 @@ cat >wait.html.new <<PAGE
 <style>
   body { display: grid; place-content: center; gap: 2vh; height: 100vh; margin: 0;
     font-family: sans-serif; text-align: center; color: #262421; background: #f4f2ee; cursor: none; }
+  img { width: 26vmin; margin: 0 auto; }
   h1 { margin: 0; font-size: 7vmin; }
+  i { width: 40vmin; height: 1vmin; margin: 2vmin auto; overflow: hidden; background: #e8e5df; border-radius: 1vmin; }
+  i::before { content: ""; display: block; width: 30%; height: 100%; background: #c53070;
+    border-radius: inherit; animation: move 1.6s ease-in-out infinite alternate; }
+  @keyframes move { to { transform: translateX(233%); } }
   p { margin: 0; font-size: 4vmin; }
   small { font-size: 2.5vmin; color: #6b665c; }
 </style>
+<img src="logo.png" alt="Gadia" />
 <h1>$(cat name)</h1>
+<i></i>
 <p id="state">Connexion à Gadia…</p>
 <small>Nouvel essai automatique. Adresse : ${address#https://}</small>
 <script>
@@ -91,6 +100,308 @@ PAGE
 mv wait.html.new wait.html
 END
   chmod 755 "$APP/refresh"
+}
+
+# The logo of Gadia, the way the application draws it, and two plain colours for the bar
+write_pictures() {
+  mkdir -p "$THEME"
+  base64 -d >"$THEME/track.png" <<<'iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAABmJLR0QA/wD/AP+gvaeTAAAAFElEQVQImWN88fQ+AwwwMSAB3BwAhqUCtLIGjtUAAAAASUVORK5CYII='
+  base64 -d >"$THEME/bar.png" <<<'iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAABmJLR0QA/wD/AP+gvaeTAAAAFElEQVQImWM8alDAAANMDEgANwcARxMBbd80mnEAAAAASUVORK5CYII='
+  base64 -d >"$THEME/logo.png" <<'END'
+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
+END
+  cp "$THEME/logo.png" "$APP/logo.png"
+}
+
+# Picture of the start: the logo and a bar that comes and goes, as nobody knows how long the
+# start takes. It also carries the messages of the display when it cannot start.
+write_splash() {
+  local rotate=$1
+  cat >"$THEME/gadia.plymouth" <<'END'
+[Plymouth Theme]
+Name=Gadia
+Description=Logo of Gadia with a loading bar
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/gadia
+ScriptFile=/usr/share/plymouth/themes/gadia/gadia.script
+END
+  cat >"$THEME/gadia.script" <<END
+turn = $rotate;
+END
+  cat >>"$THEME/gadia.script" <<'END'
+Window.SetBackgroundTopColor(0.957, 0.949, 0.933);
+Window.SetBackgroundBottomColor(0.957, 0.949, 0.933);
+width = Window.GetWidth();
+height = Window.GetHeight();
+unit = Math.Min(width, height) / 100;
+
+side = Math.Int(unit * 26);
+picture = Image("logo.png").Scale(side, side);
+if (turn != 0) picture = picture.Rotate(turn * 3.14159265 / 180);
+logo = Sprite(picture);
+
+long = Math.Int(unit * 40);
+part = Math.Int(unit * 12);
+thin = Math.Int(unit * 1);
+gap = unit * 24;
+center_x = width / 2;
+center_y = height / 2;
+
+if (turn == 90 || turn == 270) {
+  way = 1;
+  if (turn == 270) way = -1;
+  logo.SetX(center_x + way * unit * 8 - side / 2);
+  logo.SetY(center_y - side / 2);
+  track = Sprite(Image("track.png").Scale(thin, long));
+  bar = Sprite(Image("bar.png").Scale(thin, part));
+  track.SetX(center_x - way * gap / 2);
+  track.SetY(center_y - long / 2);
+  bar.SetX(center_x - way * gap / 2);
+} else {
+  way = 1;
+  if (turn == 180) way = -1;
+  logo.SetX(center_x - side / 2);
+  logo.SetY(center_y - way * unit * 8 - side / 2);
+  track = Sprite(Image("track.png").Scale(long, thin));
+  bar = Sprite(Image("bar.png").Scale(part, thin));
+  track.SetX(center_x - long / 2);
+  track.SetY(center_y + way * gap / 2);
+  bar.SetY(center_y + way * gap / 2);
+}
+logo.SetZ(1);
+track.SetZ(1);
+bar.SetZ(2);
+
+time = 0;
+fun refresh() {
+  time += 0.03;
+  place = (long - part) * (0.5 - 0.5 * Math.Cos(time));
+  if (turn == 90 || turn == 270) bar.SetY(center_y - long / 2 + place);
+  else bar.SetX(center_x - long / 2 + place);
+}
+Plymouth.SetRefreshFunction(refresh);
+
+message = Sprite();
+message.SetZ(3);
+fun show_message(text) {
+  letters = Image.Text(text, 0.15, 0.14, 0.13, 1, "DejaVu Sans 28");
+  message.SetImage(letters);
+  message.SetX(center_x - letters.GetWidth() / 2);
+  message.SetY(height - letters.GetHeight() - unit * 10);
+}
+Plymouth.SetDisplayMessageFunction(show_message);
+END
+}
+
+# Adds the words that hide the texts of the start, and keeps the former line to give it back.
+# A mistake here could stop the device from starting: the file is only replaced once it is whole.
+hide_boot_texts() {
+  local file=$BOOT/cmdline.txt line word
+  [ -f "$file" ] || return 0
+  [ -f "$file.gadia" ] || cp "$file" "$file.gadia"
+  line=$(head -n 1 "$file" | tr -d '\r')
+  [ -n "$line" ] || return 0
+  line=${line//console=tty1/console=tty3}
+  for word in quiet splash plymouth.ignore-serial-consoles loglevel=3 logo.nologo vt.global_cursor_default=0; do
+    case " $line " in *" $word "*) ;; *) line="$line $word" ;; esac
+  done
+  printf '%s\n' "$line" >"$file.new"
+  sync
+  mv "$file.new" "$file"
+  sync
+}
+
+show_boot_texts() {
+  local file=$BOOT/cmdline.txt
+  if [ -f "$file.gadia" ]; then mv "$file.gadia" "$file"; fi
+  sync
 }
 
 # Nobody is there to close a window of the browser
@@ -144,36 +455,49 @@ END
   chmod 755 "$APP/browser"
 }
 
-# Starts the browser. When it cannot, the screen says so in French, and tries again.
+# Starts the browser. When it cannot, the exit code tells the reason to "problem".
 write_start() {
   cat >"$APP/start" <<'END'
 #!/usr/bin/env bash
 set -euo pipefail
-screen=${GADIA_DISPLAY_SCREEN:-/dev/tty1}
-wait=${GADIA_DISPLAY_WAIT:-30}
-
-# Clears the screen and hides the cursor
-say() {
-  printf '\033[2J\033[H\033[?25l\n\n\n   Gadia\n\n   %s\n   %s\n' "$1" "${2:-}" 2>/dev/null >"$screen" || true
-}
-give_up() {
-  say "$1" "Nouvel essai dans $wait secondes. Si cela dure, débranchez puis rebranchez l'appareil."
-  echo "$1" >&2
-  sleep "$wait"
-  exit 1
-}
-
-say "L'écran démarre…"
-[ -n "${XDG_RUNTIME_DIR:-}" ] || give_up "L'appareil n'ouvre pas sa session (erreur 1)."
+[ -n "${XDG_RUNTIME_DIR:-}" ] || exit 11
 start=$SECONDS
 status=0
 XCURSOR_PATH=/opt/gadia-display/cursors cage -d -- /opt/gadia-display/browser || status=$?
 [ "$status" != 0 ] || exit 0
 # A browser that worked for a while starts again at once
 [ $((SECONDS - start)) -lt 60 ] || exit 1
-give_up "L'affichage ne démarre pas (erreur 2)."
+exit 12
 END
   chmod 755 "$APP/start"
+}
+
+# Runs as root once the browser has stopped. It shows the reason under the logo, or on the
+# console when the picture cannot be drawn, then lets the display try again.
+write_problem() {
+  cat >"$APP/problem" <<'END'
+#!/usr/bin/env bash
+set -euo pipefail
+screen=${GADIA_DISPLAY_SCREEN:-/dev/tty1}
+wait=${GADIA_DISPLAY_WAIT:-30}
+case "${EXIT_STATUS:-}" in
+  11) text="L'appareil n'ouvre pas sa session (erreur 1)." ;;
+  12) text="L'affichage ne démarre pas (erreur 2)." ;;
+  *) exit 0 ;;
+esac
+advice="Nouvel essai dans $wait secondes. Si cela dure, débranchez puis rebranchez l'appareil."
+echo "$text" >&2
+draw() {
+  plymouth --ping 2>/dev/null || plymouthd --mode=boot --tty=tty1
+  plymouth show-splash
+  plymouth display-message --text="$text"$'\n'"$advice"
+}
+draw 2>/dev/null ||
+  printf '\033[2J\033[H\033[?25l\n\n\n   Gadia\n\n   %s\n   %s\n' "$text" "$advice" >"$screen"
+sleep "$wait"
+plymouth quit --retain-splash 2>/dev/null || true
+END
+  chmod 755 "$APP/problem"
 }
 
 # On a slow start, the service that opens the sessions can run without being reachable by
@@ -205,6 +529,7 @@ Description=Information display of Gadia
 After=systemd-user-sessions.service getty@tty1.service gadia-display-session.service
 Wants=gadia-display-session.service
 Conflicts=getty@tty1.service
+After=plymouth-quit-wait.service
 
 [Service]
 User=$ACCOUNT
@@ -216,15 +541,23 @@ StandardInput=tty-fail
 StandardOutput=journal
 StandardError=journal
 StateDirectory=gadia-display
-# Large letters for the messages of the console
+# Large letters, when the messages can only be shown on the console
 ExecStartPre=-+/usr/bin/setfont -C /dev/tty1 Lat15-TerminusBold32x16
 ExecStart=/opt/gadia-display/start
+ExecStopPost=-+/opt/gadia-display/problem
 # After a crash of the browser, and as often as needed
 Restart=always
 RestartSec=5
 
 [Install]
 WantedBy=multi-user.target
+END
+  # The logo stays until the browser draws over it
+  mkdir -p "$UNITS/plymouth-quit.service.d"
+  cat >"$UNITS/plymouth-quit.service.d/gadia-display.conf" <<END
+[Service]
+ExecStart=
+ExecStart=-/usr/bin/plymouth quit --retain-splash
 END
   cat >"$UNITS/gadia-display-session.service" <<END
 [Unit]
@@ -288,7 +621,8 @@ install_display() {
 
   export DEBIAN_FRONTEND=noninteractive
   apt-get update -q
-  apt-get install -qy --no-install-recommends cage chromium wlr-randr fonts-dejavu-core curl jq
+  apt-get install -qy --no-install-recommends cage chromium wlr-randr fonts-dejavu-core curl jq \
+    plymouth plymouth-label
   id "$ACCOUNT" >/dev/null 2>&1 ||
     useradd --system --create-home --home-dir /var/lib/gadia-display \
       --shell /usr/sbin/nologin --groups video,render,input "$ACCOUNT"
@@ -298,6 +632,9 @@ install_display() {
   write_refresh
   "$APP/refresh"
   write_browser "$rotate"
+  write_pictures
+  write_splash "$rotate"
+  write_problem
   write_policy
   hide_pointer
   write_start
@@ -308,6 +645,8 @@ install_display() {
   systemctl enable --now gadia-display-restart.timer
   systemctl enable gadia-display.service
   systemctl restart gadia-display.service
+  plymouth-set-default-theme -R gadia
+  hide_boot_texts
   check_server "${url%/}"
   if timeout 10 loginctl list-sessions >/dev/null 2>&1; then
     echo "C'est prêt. L'écran affiche un code : recopiez-le dans Gadia, page « Écrans »."
@@ -329,11 +668,15 @@ remove_display() {
   need_root
   systemctl disable --now gadia-display.service gadia-display-restart.timer || true
   rm -f "$UNITS/gadia-display.service" "$UNITS/gadia-display-restart.service" \
-    "$UNITS/gadia-display-restart.timer" "$APP/wait.html" "$APP/browser" "$APP/start" "$APP/session" \
+    "$UNITS/gadia-display-restart.timer" "$APP/wait.html" "$APP/browser" "$APP/start" "$APP/session" "$APP/problem" \
+    "$APP/logo.png" "$UNITS/plymouth-quit.service.d/gadia-display.conf" \
+    "$THEME"/{logo.png,track.png,bar.png,gadia.plymouth,gadia.script} \
     "$UNITS/gadia-display-session.service" "$POLICY" "$MOUSE_RULE" \
     "$APP"/cursors/default/cursors/{left_ptr,default,pointer,text} \
     "$APP/refresh" "$APP/address" "$APP/name"
   systemctl daemon-reload
+  show_boot_texts
+  plymouth-set-default-theme -R --reset || true
   if id "$ACCOUNT" >/dev/null 2>&1; then userdel --remove "$ACCOUNT"; fi
   echo "L'écran est enlevé. Retirez-le aussi dans Gadia, page « Écrans »."
 }
