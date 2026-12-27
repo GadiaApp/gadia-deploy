@@ -11,7 +11,11 @@ mkdir -p "$work/bin" "$work/root"
 for name in apt-get systemctl useradd userdel; do
   printf '#!/usr/bin/env bash\necho "%s $*" >>"%s/calls"\n' "$name" "$work" >"$work/bin/$name"
 done
-printf '#!/usr/bin/env bash\n[ "${1:-}" = -u ] && echo 1000\nexit 1\n' >"$work/bin/id"
+cat >"$work/bin/id" <<'END'
+#!/usr/bin/env bash
+[ "${1:-}" = -u ] && echo 1000
+exit 1
+END
 cat >"$work/bin/curl" <<END
 #!/usr/bin/env bash
 [ "\${*: -1}" = https://gadia.example.fr/api/school ] && cat "$work/school.json"
