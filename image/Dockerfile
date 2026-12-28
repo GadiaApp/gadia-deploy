@@ -5,6 +5,9 @@ FROM oven/bun:1.5.0@sha256:01967713f1169462f5d7a800801b3371a1061262bb44b9425a904
 
 FROM node:24-trixie-slim@sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e3079865fbd991101784c896fe6 AS node
 
+# Makes the letters
+FROM ghcr.io/typst/typst:0.15.1@sha256:032e292249bcd378480cc7c142cfa324b63ef8aadeb88d7e7230320c4c9c422f AS typst
+
 FROM node AS builder
 COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
 WORKDIR /src
@@ -50,6 +53,11 @@ RUN rm -rf /usr/local/lib/node_modules /opt/yarn-* \
 # A new volume takes the owner of this folder
 RUN install -d -o node -g node /data /data/files
 WORKDIR /app
+COPY --from=typst /bin/typst /usr/local/bin/typst
+ADD --chmod=644 --checksum=sha256:62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a \
+  https://raw.githubusercontent.com/typst/typst/v0.15.1/LICENSE /usr/local/share/doc/typst/LICENSE
+ADD --chmod=644 --checksum=sha256:1778244777547c281b6f5fa9fc0c18ab21f8d4491c803f64e09046800f5fcb26 \
+  https://raw.githubusercontent.com/typst/typst/v0.15.1/NOTICE /usr/local/share/doc/typst/NOTICE
 COPY --from=dependencies /src/node_modules ./node_modules
 COPY --from=api /src/build ./
 COPY --from=api-source LICENSE ./

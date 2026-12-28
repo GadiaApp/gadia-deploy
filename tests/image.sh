@@ -138,7 +138,19 @@ gadia -d --name "$id-web" -v "$id:/data" -- web >/dev/null
 [ "$(docker exec "$id-web" cat /data/files/kept)" = kept ] || fail "the file should remain"
 wait_status "$id-web" 200
 
-echo "8. The server and the worker stop cleanly"
+echo "8. Typst makes a file that can be archived"
+docker exec -i "$id-web" sh -c '
+  cat >/tmp/letter.typ &&
+    env -i PATH="$PATH" typst compile --ignore-system-fonts --pdf-standard a-2a,ua-1 /tmp/letter.typ /tmp/letter.pdf &&
+    head -c 5 /tmp/letter.pdf
+' >"$work/out" 2>&1 <<'END' || fail "Typst should work without any right"
+#set document(title: "Essai")
+#set text(lang: "fr", font: "Libertinus Serif")
+= Élève à l’œuvre
+END
+grep -q "^%PDF-" "$work/out" || fail "Typst should make a PDF"
+
+echo "9. The server and the worker stop cleanly"
 grep -q "Starting worker" <<<"$(docker logs "$id-worker" 2>&1)" || fail "the worker should start"
 for name in worker web; do
   start=$(date +%s)
@@ -148,14 +160,14 @@ for name in worker web; do
   [ "$code" = 0 ] || fail "$name should stop with exit code 0, not $code"
 done
 
-echo "9. The page still opens when the database stops"
+echo "10. The page still opens when the database stops"
 docker start "$id-web" >/dev/null
 wait_status "$id-web" 200
 docker stop "$id-db" >/dev/null
 wait_status "$id-web" 503
 grep -q "<gadia-root" <<<"$(get "$id-web" /)" || fail "the page should be served without the database"
 
-echo "10. The image holds no secret"
+echo "11. The image holds no secret"
 docker history --no-trunc --format '{{.CreatedBy}}' "$image" >"$work/history"
 if grep -E '(KEY|PASSWORD|SECRET)[A-Z0-9_]*=' "$work/history"; then fail "a secret is in the history"; fi
 docker export "$id-web" | tar -t | grep '^app/' | grep -v '/node_modules/' >"$work/files"
