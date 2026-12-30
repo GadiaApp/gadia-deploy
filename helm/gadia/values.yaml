@@ -63,15 +63,15 @@ networkPolicy:
   # Add the one of the mail server, such as 587
   egressPorts: [443]
 
-# Every night, to S3, in the same format as "gadia backup"
+# Every night and every two hours of the day, to S3, in the same format as "gadia backup"
 backup:
   # Secret with RESTIC_REPOSITORY (s3:https://host/bucket/folder),
   # RESTIC_PASSWORD (the recovery key, ABCD-EFGH-... see the README), AWS_ACCESS_KEY_ID and
   # AWS_SECRET_ACCESS_KEY. No backup without it.
   secretName: ""
-  # Not between 2 and 3: this hour is skipped in spring. The backups are also
-  # checked on Sundays.
-  schedule: "30 3 * * *"
+  # Not between 2 and 3: this hour is skipped in spring. The first
+  # backup of a Sunday also checks them all.
+  schedule: "30 3,7,9,11,13,15,17,19 * * *"
   timeZone: Europe/Paris
   # Name of this instance in the backups, by default k8s.<namespace>.<release>.
   # Two clusters that use the same destination need different ones.

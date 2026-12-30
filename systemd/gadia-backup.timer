@@ -1,10 +1,13 @@
 [Unit]
-Description=Back up Gadia every night
+Description=Back up Gadia every night, and every two hours of the day
 
 [Timer]
 OnCalendar=*-*-* 02:30:00
-# Servers that share a destination do not all start at once
+# A lost server then costs two hours of roll calls, and not a whole day
+OnCalendar=*-*-* 07,09,11,13,15,17,19:00:00
+# Servers that share a destination do not all start at once, but each one keeps its rhythm
 RandomizedDelaySec=1h
+FixedRandomDelay=true
 # Catches up when the server was off
 Persistent=true
 

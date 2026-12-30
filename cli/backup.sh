@@ -475,14 +475,14 @@ backup() {
 
 has_systemd() { [ "$GADIA_DIR" = /opt/gadia ] && [ -d /run/systemd/system ]; }
 
-# Every night, once a destination is set
+# Every night and every two hours of the day, once a destination is set
 schedule_backups() {
   if has_systemd; then
     cp "$GADIA_DIR"/systemd/gadia-backup.* /etc/systemd/system/ && systemctl daemon-reload &&
       systemctl enable --now --quiet gadia-backup.timer ||
-      warn "la sauvegarde de chaque nuit n'a pas pu être activée. Relancez la commande avec sudo."
+      warn "la sauvegarde automatique n'a pas pu être activée. Relancez la commande avec sudo."
   else
-    warn "ce serveur n'a pas systemd. Pour sauvegarder chaque nuit, ajoutez cette ligne avec crontab -e : 30 2 * * * $GADIA_DIR/bin/gadia backup"
+    warn "ce serveur n'a pas systemd. Pour sauvegarder chaque nuit et toutes les deux heures en journée, ajoutez cette ligne avec crontab -e : 30 2,7,9,11,13,15,17,19 * * * $GADIA_DIR/bin/gadia backup"
   fi
 }
 
@@ -528,6 +528,6 @@ report_backups() {
     report Attention "Anciennes sauvegardes" "elles n'ont pas pu être supprimées : $cleanup" "Vérifiez que Gadia a le droit de supprimer dans la destination."
   fi
   if [ -f "$BACKUP_FILE" ] && has_systemd && ! systemctl is-active --quiet gadia-backup.timer; then
-    report Attention "Sauvegarde de nuit" "elle est arrêtée" "sudo systemctl enable --now gadia-backup.timer"
+    report Attention "Sauvegarde automatique" "elle est arrêtée" "sudo systemctl enable --now gadia-backup.timer"
   fi
 }

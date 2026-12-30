@@ -124,7 +124,7 @@ kubectl -n lycee create secret generic backup --from-env-file=backup.env
 
 Chaque établissement a sa propre destination, sa propre clé et, si possible, ses propres accès S3.
 
-La sauvegarde part chaque nuit à 3 h 30, au même format que `gadia backup` et avec la même durée de conservation. Un échec se voit dans l'état du `Job` : le surveiller. Tout de suite :
+La sauvegarde part chaque nuit à 3 h 30, puis toutes les deux heures de 7 h 30 à 19 h 30, au même format que `gadia backup` et avec la même durée de conservation. Un échec se voit dans l'état du `Job` : le surveiller. Tout de suite :
 
 ```bash
 kubectl -n lycee create job sauvegarde-1 --from=cronjob/gadia-backup

@@ -145,7 +145,7 @@ finish_update() {
   case "$former" in *@sha256:*) docker image rm "$former" >/dev/null 2>&1 || true ;; esac
   if [ -f /etc/systemd/system/gadia-backup.timer ] && has_systemd; then
     cp "$GADIA_DIR"/systemd/gadia-backup.* /etc/systemd/system/ && systemctl daemon-reload ||
-      warn "la sauvegarde de nuit n'a pas pu être mise à jour. Lancez : sudo cp $GADIA_DIR/systemd/gadia-backup.* /etc/systemd/system/ && sudo systemctl daemon-reload"
+      warn "la sauvegarde automatique n'a pas pu être mise à jour. Lancez : sudo cp $GADIA_DIR/systemd/gadia-backup.* /etc/systemd/system/ && sudo systemctl daemon-reload"
   fi
   rm -rf "$UPDATE_DIR"
 }
