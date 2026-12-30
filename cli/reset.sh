@@ -3,7 +3,7 @@
 # way back and the state on the disk are those of restore.sh. Here, the data
 # that comes in is an empty database, which the migrations then fill.
 
-confirm_# Without the standard input: it holds the next answers of the person
+# Without the standard input: it holds the next answers of the person
 erase() {
   if [ -n "$skip_backup" ]; then
     warn "les données sont effacées sans nouvelle sauvegarde."
@@ -32,7 +32,7 @@ erase() {
   commit
 }
 
-reset() {
+confirm_reset() {
   local answer
   warn "tout ce que contient Gadia ($domain) sera effacé, comme après une nouvelle installation : années, élèves, personnel, emplois du temps, absences, fichiers, écrans, réglages de l'établissement et tous les comptes, même ceux des administrateurs."
   say "Les réglages de ce serveur restent : adresse, certificat, e-mails, solveur et sauvegardes."
