@@ -54,7 +54,7 @@ jobs:
       - run: tests/parallel.sh doctor.sh admin.sh mail.sh solver.sh
       - name: Backup and restore
         run: >
-          tests/parallel.sh backup.sh destinations.sh restore.sh restore-failures.sh
+          tests/parallel.sh backup.sh destinations.sh restore.sh restore-failures.sh reset.sh
           "restore-recovery.sh gadia:dev used" "restore-recovery.sh gadia:dev new"
       - name: Update
         run: >

@@ -66,6 +66,10 @@ Utilisation : gadia <commande>
             --cancel                   annule une restauration interrompue
             --replace                  remplace les données de ce serveur, ou l'ancien serveur
             --yes                      ne pose aucune question
+  reset     Efface toutes les données et repart de zéro, en gardant les réglages du
+            serveur. Fait une sauvegarde avant
+            --skip-backup              ne fait pas de sauvegarde avant
+            --yes                      ne pose aucune question
   admin     Crée le premier administrateur, avec un code pour choisir son mot de passe
             --code I                   donne un nouveau code au compte I
             --remove-second-step I     retire la double authentification du compte I
@@ -108,6 +112,8 @@ on_exit() {
 . "$(script_dir)/restore.sh"
 # shellcheck source-path=SCRIPTDIR source=update.sh
 . "$(script_dir)/update.sh"
+# shellcheck source-path=SCRIPTDIR source=reset.sh
+. "$(script_dir)/reset.sh"
 # shellcheck source-path=SCRIPTDIR source=signature.sh
 . "$(script_dir)/signature.sh"
 # shellcheck source-path=SCRIPTDIR source=admin.sh
@@ -821,7 +827,7 @@ case "$command" in
     check_docker
     restore "$@"
     ;;
-  start | stop | logs | status | doctor | backup | update | admin | mail | solver)
+  start | stop | logs | status | doctor | backup | update | reset | admin | mail | solver)
     check_docker
     check_installed
     case "$command" in
@@ -844,6 +850,7 @@ case "$command" in
       doctor) doctor ;;
       backup) backup "$@" ;;
       update) update "$@" ;;
+      reset) reset "$@" ;;
       admin) manage_admins "$@" ;;
       mail) set_mail "$@" ;;
       solver) set_solver "$@" ;;
