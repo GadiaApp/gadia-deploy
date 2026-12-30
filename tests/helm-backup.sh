@@ -45,7 +45,7 @@ grep -q "Login: jade.brun" "$work/out" || fail "the login should be shown"
 db "$ns" "insert into password_resets (token_hash, account_id, expires_at, created_at) select 'proof', id, now() + interval '1 day', now() from accounts"
 
 echo "1. The first backup, in the format of Compose"
-[ "$(kubectl -n "$ns" get cronjob gadia-backup -o jsonpath='{.spec.schedule} {.spec.timeZone} {.spec.concurrencyPolicy}')" = "30 3 * * * Europe/Paris Forbid" ] || fail "it should run every night"
+[ "$(kubectl -n "$ns" get cronjob gadia-backup -o jsonpath='{.spec.schedule} {.spec.timeZone} {.spec.concurrencyPolicy}')" = "30 3,7,9,11,13,15,17,19 * * * Europe/Paris Forbid" ] || fail "it should run every night and during the day"
 back_up "$ns" || fail "the backup should succeed"
 restic_reader "$ns" ls latest --tag gadia >"$work/list"
 for path in /backup/database.dump /backup/config/gadia.env /backup/manifest.json /backup/data/files/a/proof; do

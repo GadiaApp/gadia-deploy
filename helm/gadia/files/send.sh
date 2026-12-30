@@ -13,6 +13,7 @@ if [ "$repository" = new ]; then
 fi
 list_snapshots
 last=$(jq -r 'last | .tags // [] | map(select(startswith("server="))) | first // "" | ltrimstr("server=")' /tmp/snapshots)
+former=$(jq -r 'last | .time // "" | .[0:10]' /tmp/snapshots)
 case "$last" in
   '' | "$SERVER" | "${REPLACES:-$SERVER}") ;;
   *) die "un autre serveur sauvegarde dans cette destination : $last. Si cette instance prend sa place, réglez backup.replaces=$last" ;;
@@ -46,7 +47,7 @@ echo "Sauvegarde terminée."
 
 try forget --group-by '' --tag gadia --keep-within 1d --keep-daily 7 --keep-weekly 4 --keep-monthly 12 --prune ||
   echo "Attention : les anciennes sauvegardes n'ont pas pu être supprimées : $reason" >&2
-if [ "$(date +%u)" = 7 ]; then
+if [ "$(date -u +%u)" = 7 ] && [ "$former" != "$(date -u +%F)" ]; then
   echo "Contrôle de la semaine…"
   try check --read-data-subset=5% || die "le contrôle des sauvegardes a échoué : $reason"
 fi

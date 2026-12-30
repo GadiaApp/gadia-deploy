@@ -111,7 +111,7 @@ sudo gadia backup --to sftp:gadia@serveur:/sauvegardes
 
 La commande crée la **clé de récupération**, l'affiche une fois et fait une première sauvegarde. Garder cette clé hors du serveur : sans elle, personne ne peut lire les sauvegardes si le serveur est perdu.
 
-Ensuite, Gadia se sauvegarde chaque nuit, vers 3 heures. Chaque sauvegarde est chiffrée et contient la base, les fichiers, les réglages et les secrets. Sont gardées : toutes celles des dernières 24 heures, puis une par jour pendant 7 jours, une par semaine pendant 4 semaines et une par mois pendant 12 mois. `gadia backup --list` les affiche, `gadia backup --check` les relit toutes, et `gadia doctor` prévient si elles s'arrêtent.
+Ensuite, Gadia se sauvegarde chaque nuit, vers 3 heures, et toutes les deux heures entre 7 heures et 20 heures. Si le serveur est perdu en journée, il manque donc environ deux heures de saisie. Chaque sauvegarde est chiffrée et contient la base, les fichiers, les réglages et les secrets. Sont gardées : toutes celles des dernières 24 heures, puis une par jour pendant 7 jours, une par semaine pendant 4 semaines et une par mois pendant 12 mois. `gadia backup --list` les affiche, `gadia backup --check` les relit toutes, et `gadia doctor` prévient si elles s'arrêtent.
 
 À savoir :
 
