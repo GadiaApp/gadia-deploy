@@ -35,6 +35,7 @@ Ensuite :
 | `gadia update` | Installe une version plus récente |
 | `gadia backup` | Sauvegarde tout de suite, sans arrêter Gadia |
 | `gadia restore` | Remet en place une sauvegarde |
+| `gadia reset` | Efface toutes les données et repart de zéro |
 | `gadia admin` | Crée un administrateur, ou débloque son compte |
 | `gadia mail` | Règle l'envoi des e-mails |
 | `gadia solver` | Règle le calcul automatique de l'emploi du temps |
@@ -194,6 +195,19 @@ Tout ce qui a changé depuis la sauvegarde est perdu, y compris ce qui protège 
 
 Sans question (`--yes`), la clé est lue dans la variable `RESTIC_PASSWORD`.
 
+## Repartir de zéro
+
+```bash
+sudo gadia reset
+```
+
+La commande efface tout ce que contient Gadia, comme après une nouvelle installation : années scolaires, élèves, personnel, emplois du temps, absences, fichiers, écrans, réglages de l'établissement et tous les comptes, même ceux des administrateurs. Il faut taper le domaine pour confirmer. Elle garde les réglages du serveur : adresse, certificat, e-mails, solveur et sauvegardes. Elle propose ensuite de créer le premier administrateur.
+
+- Elle fait d'abord une sauvegarde. Si cette sauvegarde échoue, rien n'est effacé. `--skip-backup` s'en passe : **les données sont alors perdues**, sauf dans les sauvegardes déjà faites.
+- Si Gadia ne redémarre pas, les données précédentes reviennent. Après une coupure de courant, `gadia start` termine ou annule ; `gadia restore --cancel` revient aux données précédentes tant que ce n'est pas terminé.
+- **Les anciennes données restent dans les sauvegardes**, jusqu'à un an. `gadia restore` les reprend.
+- Avec un stockage S3, les fichiers restent dans le seau : les y effacer soi-même.
+
 ## L'image
 
 Une seule image contient l'API et le front. Le mot donné au lancement choisit son rôle :
@@ -257,6 +271,7 @@ tests/restore-failures.sh  # essaie les restaurations interrompues
 tests/restore-recovery.sh  # essaie les pannes pendant l'échange des données
 tests/update.sh            # essaie la mise à jour
 tests/update-failures.sh   # essaie les mises à jour qui échouent
+tests/reset.sh             # essaie la remise à zéro
 tests/versions.sh          # essaie la recherche de versions
 tests/standalone.sh        # essaie la commande en un seul fichier
 tests/signature.sh         # essaie le contrôle de la signature

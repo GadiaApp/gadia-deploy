@@ -10,7 +10,7 @@
 #   committed  only the former data is left to remove
 # With $origin (new, lost or nothing): the step to go back to, and $adopt: the
 # server replaces the former one. $override: compose.override.yml comes from the
-# backup. $kind: "update" when the data comes from update.sh.
+# backup. $kind: "update" or "reset" when it is not a restoration.
 RESTORE_STATE=$GADIA_DIR/restore.state
 RESTORE_ENV=$GADIA_DIR/restore.env
 origin='' adopt='' override='' kind=''
@@ -45,7 +45,7 @@ read_restore() {
   kind=$(sed -n 's/^kind=//p' "$RESTORE_STATE")
 }
 
-operation() { if [ "$kind" = update ]; then say "mise à jour"; else say restauration; fi; }
+operation() { case "$kind" in update) say "mise à jour" ;; reset) say réinitialisation ;; *) say restauration ;; esac; }
 operation_command() { if [ "$kind" = update ]; then say update; else say restore; fi; }
 
 # The databases cannot be exchanged from the one that is exchanged
@@ -176,7 +176,10 @@ recover() {
       if [ "$kind" = update ]; then
         (start) || die "la nouvelle version de Gadia ne démarre pas. Pour revenir à la précédente : gadia update --cancel"
       fi
-      [ "$kind" = update ] || (start) || die "Gadia ne démarre pas avec les données restaurées. Pour essayer une autre version : gadia restore --image <image>. Pour revenir aux données précédentes : gadia restore --cancel"
+      if [ "$kind" = reset ]; then
+        (start) || die "Gadia ne démarre pas sans données. Pour revenir aux données précédentes : gadia restore --cancel"
+      fi
+      [ -n "$kind" ] || (start) || die "Gadia ne démarre pas avec les données restaurées. Pour essayer une autre version : gadia restore --image <image>. Pour revenir aux données précédentes : gadia restore --cancel"
       commit
       ;;
     committed)
@@ -254,7 +257,7 @@ check_restored() {
   case "$(restore_step)" in
     '') ;;
     new | lost) die "la restauration de ce serveur n'est pas terminée. Relancez gadia restore, ou annulez-la : gadia restore --cancel" ;;
-    *) die "une restauration ou une mise à jour a été interrompue. Lancez d'abord : gadia start" ;;
+    *) die "une restauration, une mise à jour ou une réinitialisation a été interrompue. Lancez d'abord : gadia start" ;;
   esac
 }
 
@@ -500,7 +503,7 @@ restore() {
     return 0
   fi
   read_restore
-  if [ "$step" = starting ] && [ "$kind" != update ]; then
+  if [ "$step" = starting ] && [ -z "$kind" ]; then
     if [ -n "$given" ]; then
       get_image "$given"
       given=$image_name
