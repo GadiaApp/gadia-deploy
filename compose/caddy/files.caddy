@@ -2,8 +2,9 @@
 {
 	admin off
 
-	# An error holds the whole request. The address that people come back to from
-	# their ENT holds a code, which opens their account.
+	# Whoever looks for a failure can turn the "debug" option on: each request is
+	# then written. The address that people come back to from their ENT holds a
+	# code, which opens their account.
 	log {
 		format filter {
 			wrap json
@@ -14,6 +15,11 @@
 					delete session_state
 				}
 				request>headers>Referer delete
+				uri query {
+					delete code
+					delete state
+					delete session_state
+				}
 			}
 		}
 	}

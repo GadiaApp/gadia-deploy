@@ -168,13 +168,23 @@ page=$(visit "https://$domain/eleve/notes")
 [[ $page == "503 "*"revient dans un instant"* ]] || fail "a page should be shown: $page"
 if grep -qE '(src|href)="?http' <<<"$page"; then fail "the page should not load anything"; fi
 grep -q '^503 .*"code":"E_UNAVAILABLE"' <<<"$(visit "https://$domain/api/school")" || fail "the API should answer in JSON"
-visit "https://$domain/api/auth/providers/an-ent/return?code=SECRET-CODE&state=SECRET-STATE&iss=x" >/dev/null
-sleep 1
-dc logs --no-log-prefix caddy >"$work/log" 2>&1
-grep -q "an-ent/return" "$work/log" || fail "the error of the web server should be in its logs"
-if grep -q "SECRET-" "$work/log"; then fail "the logs should not hold a code of the ENT"; fi
 dc start web >/dev/null 2>&1
 wait_ready
+
+echo "6c. Even in search of a failure, the logs hold no code of the ENT"
+sed -i.bak 's/^\tadmin off$/&\n\tdebug/' "$work/caddy/auto.caddy"
+grep -q "debug" "$work/caddy/auto.caddy" || fail "the search should be on"
+dc restart caddy >/dev/null 2>&1
+wait_ready
+back="https://$domain/api/auth/providers/an-ent/return?code=SECRET-CODE&state=SECRET-STATE&iss=kept"
+visit "$back" >/dev/null
+dc stop web >/dev/null 2>&1
+visit "$back" >/dev/null
+dc start web >/dev/null 2>&1
+wait_ready
+dc logs --no-log-prefix caddy >"$work/log" 2>&1
+grep -q "an-ent/return?iss=kept" "$work/log" || fail "the request should be in the logs"
+if grep -q "SECRET-" "$work/log"; then grep -m3 "SECRET-" "$work/log"; fail "the logs should not hold a code of the ENT"; fi
 
 if [ "${RESTART_DOCKER:-}" = 1 ]; then
   echo "7. Everything comes back after a restart of the server"
