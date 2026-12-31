@@ -1,6 +1,22 @@
 # Certificate given by the school, in the "certs" folder
 {
 	admin off
+
+	# An error holds the whole request. The address that people come back to from
+	# their ENT holds a code, which opens their account.
+	log {
+		format filter {
+			wrap json
+			fields {
+				request>uri query {
+					delete code
+					delete state
+					delete session_state
+				}
+				request>headers>Referer delete
+			}
+		}
+	}
 }
 
 import common.caddy

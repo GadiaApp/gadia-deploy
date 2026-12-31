@@ -168,6 +168,11 @@ page=$(visit "https://$domain/eleve/notes")
 [[ $page == "503 "*"revient dans un instant"* ]] || fail "a page should be shown: $page"
 if grep -qE '(src|href)="?http' <<<"$page"; then fail "the page should not load anything"; fi
 grep -q '^503 .*"code":"E_UNAVAILABLE"' <<<"$(visit "https://$domain/api/school")" || fail "the API should answer in JSON"
+visit "https://$domain/api/auth/providers/an-ent/return?code=SECRET-CODE&state=SECRET-STATE&iss=x" >/dev/null
+sleep 1
+dc logs --no-log-prefix caddy >"$work/log" 2>&1
+grep -q "an-ent/return" "$work/log" || fail "the error of the web server should be in its logs"
+if grep -q "SECRET-" "$work/log"; then fail "the logs should not hold a code of the ENT"; fi
 dc start web >/dev/null 2>&1
 wait_ready
 

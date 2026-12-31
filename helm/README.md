@@ -102,6 +102,7 @@ kubectl -n lycee exec deploy/gadia -c web -- node /app/ace.js solver:check
 
 - **Base de données** : la liaison est chiffrée et le certificat vérifié. Si une autorité privée l'a signé, ajouter `DB_SSL_CA_BASE64` au `Secret` (`base64 < ca.pem | tr -d '\n'`).
 - **Avec CloudNativePG** : `DB_HOST` est `<cluster>-rw.<namespace>.svc`, et l'autorité est la clé `ca.crt` du `Secret` `<cluster>-ca`. Le chart n'installe pas cet opérateur.
+- **Journaux** : le Gateway ou l'Ingress ne doit pas garder l'adresse `/api/auth/providers/<ent>/return`. Avec un ENT, elle contient un code qui ouvre un compte. Retirer la partie après `?` de ses journaux, ou ne pas noter cette adresse.
 - **HTTPS** : le Gateway ou l'Ingress s'en charge, et doit renvoyer HTTP vers HTTPS. L'en-tête HSTS est ajouté avec un Gateway ; avec un Ingress, le régler dans le contrôleur.
 - **Réseau** : seul le namespace de la route atteint Gadia. Si le Gateway répond depuis un autre namespace (`envoy-gateway-system` par exemple), l'indiquer dans `networkPolicy.from`. Gadia n'atteint que le DNS, la base et le port 443. Pour un S3 sur un autre port : `networkPolicy.egressPorts`. Ces règles demandent un réseau de cluster qui les applique.
 - **Fichiers** : `helm uninstall` garde le volume. Le supprimer efface les fichiers de l'établissement.
