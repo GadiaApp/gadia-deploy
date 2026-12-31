@@ -173,7 +173,7 @@ wait_ready
 
 echo "6c. Even in search of a failure, the logs hold no code of the ENT"
 sed -i.bak 's/^\tadmin off$/&\n\tdebug/' "$work/caddy/auto.caddy"
-grep -q "debug" "$work/caddy/auto.caddy" || fail "the search should be on"
+grep -qx "[[:space:]]debug" "$work/caddy/auto.caddy" || fail "the search should be on"
 dc restart caddy >/dev/null 2>&1
 wait_ready
 back="https://$domain/api/auth/providers/an-ent/return?code=SECRET-CODE&state=SECRET-STATE&iss=kept"
