@@ -1,6 +1,6 @@
 {
-  "version": "0.1.0-rc.25",
-  "api": "bdd6f4a2fe45dda788b95fbd0a2514e4b71e4c4a",
-  "frontend": "5e336120b3a5a263a5eaa0fbf82d91f1a1b8e91e",
+  "version": "0.1.0-rc.26",
+  "api": "ce56cff9e43d6e485c01e79a334793a2f9a140ab",
+  "frontend": "1104efd9b541eb0cca875db22ba8bd1c558e0339",
   "from": "0.0.0"
 }
