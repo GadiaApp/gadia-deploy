@@ -171,6 +171,21 @@ grep -q '^503 .*"code":"E_UNAVAILABLE"' <<<"$(visit "https://$domain/api/school"
 dc start web >/dev/null 2>&1
 wait_ready
 
+echo "6c. Even in search of a failure, the logs hold no code of the ENT"
+sed -i.bak 's/^\tadmin off$/&\n\tdebug/' "$work/caddy/auto.caddy"
+grep -qx "[[:space:]]debug" "$work/caddy/auto.caddy" || fail "the search should be on"
+dc restart caddy >/dev/null 2>&1
+wait_ready
+back="https://$domain/api/auth/providers/an-ent/return?code=SECRET-CODE&state=SECRET-STATE&iss=kept"
+visit "$back" >/dev/null
+dc stop web >/dev/null 2>&1
+visit "$back" >/dev/null
+dc start web >/dev/null 2>&1
+wait_ready
+dc logs --no-log-prefix caddy >"$work/log" 2>&1
+grep -q "an-ent/return?iss=kept" "$work/log" || fail "the request should be in the logs"
+if grep -q "SECRET-" "$work/log"; then grep -m3 "SECRET-" "$work/log"; fail "the logs should not hold a code of the ENT"; fi
+
 if [ "${RESTART_DOCKER:-}" = 1 ]; then
   echo "7. Everything comes back after a restart of the server"
   dc exec -T web sh -c 'echo kept >/data/files/kept'

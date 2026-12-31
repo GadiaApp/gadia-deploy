@@ -2,6 +2,28 @@
 {
 	admin off
 	acme_ca {$GADIA_ACME_CA:https://acme-v02.api.letsencrypt.org/directory}
+
+	# Whoever looks for a failure can turn the "debug" option on: each request is
+	# then written. The address that people come back to from their ENT holds a
+	# code, which opens their account.
+	log {
+		format filter {
+			wrap json
+			fields {
+				request>uri query {
+					delete code
+					delete state
+					delete session_state
+				}
+				request>headers>Referer delete
+				uri query {
+					delete code
+					delete state
+					delete session_state
+				}
+			}
+		}
+	}
 }
 
 import common.caddy

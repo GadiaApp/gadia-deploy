@@ -83,6 +83,39 @@ sudo gadia solver
 
 La commande essaie l'adresse et la clé, et n'enregistre rien si l'essai échoue. `gadia solver --test` recommence l'essai, `gadia solver --off` arrête de s'en servir. Seul ce serveur appelle le solveur, en sortie et en HTTPS : aucun port n'est à ouvrir. Il n'envoie ni nom, ni adresse, ni motif d'absence.
 
+### L'ENT
+
+Il est facultatif, et se règle dans Gadia : « Réglages », puis « Connexion ». La notice à donner à l'administrateur de l'ENT est dans `docs/notice-ent.md`.
+
+```bash
+sudo gadia sign-in          # montre comment on entre dans chaque espace
+sudo gadia sign-in --test   # essaie aussi l'ENT
+```
+
+**Si l'ENT est en panne**, les personnes dont l'espace s'ouvre seulement avec lui ne peuvent plus entrer. Un administrateur peut leur ouvrir le compte Gadia dans les réglages. S'il ne le peut pas, cette commande le fait :
+
+```bash
+sudo gadia sign-in --open tous      # tous les espaces qui dépendent seulement de l'ENT
+sudo gadia sign-in --open parents   # un seul
+```
+
+L'ENT reste réglé, et les espaces que l'école a fermés le restent. Ceux qui n'ont pas de mot de passe ont besoin d'un code imprimé.
+
+**Avec un proxy existant, ses journaux ne doivent pas garder l'adresse de retour de l'ENT.** Elle contient un code qui ouvre un compte, pendant un court instant. Avec Nginx :
+
+```nginx
+location ~ ^/api/auth/providers/[^/]+/return$ {
+  access_log off;
+  error_log /dev/null crit;
+  proxy_pass http://127.0.0.1:3333;
+  proxy_set_header Host $host;
+  proxy_set_header X-Forwarded-Proto https;
+  proxy_set_header X-Forwarded-For $remote_addr;
+}
+```
+
+Avec `--https auto` ou `files`, Gadia s'en charge.
+
 ### Les fichiers
 
 Tout se trouve dans `/opt/gadia` :
@@ -264,6 +297,7 @@ tests/doctor.sh            # essaie le diagnostic
 tests/admin.sh             # essaie la création des administrateurs
 tests/mail.sh              # essaie le réglage des e-mails
 tests/solver.sh            # essaie le réglage du solveur
+tests/signin.sh            # essaie l'état de l'ENT et la porte de secours
 tests/backup.sh            # essaie la sauvegarde
 tests/destinations.sh      # essaie S3, SFTP et la clé de récupération
 tests/restore.sh           # essaie la restauration

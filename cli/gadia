@@ -79,6 +79,10 @@ Utilisation : gadia <commande>
   solver    Règle le solveur, qui calcule l'emploi du temps, et l'essaie
             --test                     recommence l'essai
             --off                      n'utilise plus le solveur
+  sign-in   Montre comment on entre dans Gadia : compte Gadia, ENT
+            --test                     essaie l'ENT
+            --open E                   rouvre le compte Gadia si l'ENT est en panne. E est
+                                       un espace, par exemple parents, ou tous
   logs      Affiche les journaux : gadia logs [-f] [web|worker|db|caddy|migrate]
 END
 }
@@ -124,6 +128,8 @@ on_exit() {
 . "$(script_dir)/mail.sh"
 # shellcheck source-path=SCRIPTDIR source=solver.sh
 . "$(script_dir)/solver.sh"
+# shellcheck source-path=SCRIPTDIR source=signin.sh
+. "$(script_dir)/signin.sh"
 
 # setting <name>: value written in gadia.env
 setting() {
@@ -781,6 +787,7 @@ doctor() {
   report_backups
   report_mail
   report_solver
+  report_sign_in
   report_admins
 
   if [ "$https" = proxy ]; then
@@ -827,7 +834,7 @@ case "$command" in
     check_docker
     restore "$@"
     ;;
-  start | stop | logs | status | doctor | backup | update | reset | admin | mail | solver)
+  start | stop | logs | status | doctor | backup | update | reset | admin | mail | solver | sign-in)
     check_docker
     check_installed
     case "$command" in
@@ -854,6 +861,7 @@ case "$command" in
       admin) manage_admins "$@" ;;
       mail) set_mail "$@" ;;
       solver) set_solver "$@" ;;
+      sign-in) manage_sign_in "$@" ;;
     esac
     ;;
   help | -h | --help) usage ;;
