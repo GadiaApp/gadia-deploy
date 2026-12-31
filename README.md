@@ -39,6 +39,7 @@ Ensuite :
 | `gadia admin` | Crée un administrateur, ou débloque son compte |
 | `gadia mail` | Règle l'envoi des e-mails |
 | `gadia solver` | Règle le calcul automatique de l'emploi du temps |
+| `gadia weather` | Règle la météo des écrans |
 
 ### Le premier administrateur
 
@@ -82,6 +83,26 @@ sudo gadia solver
 ```
 
 La commande essaie l'adresse et la clé, et n'enregistre rien si l'essai échoue. `gadia solver --test` recommence l'essai, `gadia solver --off` arrête de s'en servir. Seul ce serveur appelle le solveur, en sortie et en HTTPS : aucun port n'est à ouvrir. Il n'envoie ni nom, ni adresse, ni motif d'absence.
+
+### La météo des écrans
+
+Elle est facultative. Elle vient de Météo-France, et chaque serveur a sa propre clé, gratuite :
+
+1. Créez un compte sur https://portail-api.meteofrance.fr.
+2. Abonnez-vous à l'API « Modèle AROME » (pas AROME-PI, ni PE-AROME, ni les paquets).
+3. Générez une clé API. Une durée de `94608000` secondes la fait durer 3 ans.
+
+```bash
+sudo gadia weather
+```
+
+La clé ne s'affiche pas. La commande l'essaie, et n'enregistre rien si l'essai échoue. `gadia weather --test` recommence l'essai, `gadia weather --off` arrête la météo. Dans Gadia, choisissez ensuite la commune : « Réglages », puis « Météo des écrans ».
+
+Notez la date de fin de la clé et de l'abonnement. `gadia doctor` signale une clé qui n'est plus acceptée.
+
+### Les transports des écrans
+
+Rien à régler sur le serveur : l'école choisit son réseau dans « Réglages ». Le serveur lit les horaires chaque nuit sur transport.data.gouv.fr, et là où chaque réseau les publie : il doit pouvoir sortir en HTTPS vers tout Internet.
 
 ### L'ENT
 
@@ -297,6 +318,7 @@ tests/doctor.sh            # essaie le diagnostic
 tests/admin.sh             # essaie la création des administrateurs
 tests/mail.sh              # essaie le réglage des e-mails
 tests/solver.sh            # essaie le réglage du solveur
+tests/weather.sh           # essaie le réglage de la météo
 tests/signin.sh            # essaie l'état de l'ENT et la porte de secours
 tests/backup.sh            # essaie la sauvegarde
 tests/destinations.sh      # essaie S3, SFTP et la clé de récupération
