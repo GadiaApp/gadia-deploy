@@ -79,6 +79,9 @@ Utilisation : gadia <commande>
   solver    Règle le solveur, qui calcule l'emploi du temps, et l'essaie
             --test                     recommence l'essai
             --off                      n'utilise plus le solveur
+  weather   Règle la clé de Météo-France, pour la météo des écrans, et l'essaie
+            --test                     recommence l'essai
+            --off                      n'appelle plus Météo-France
   sign-in   Montre comment on entre dans Gadia : compte Gadia, ENT
             --test                     essaie l'ENT
             --open E                   rouvre le compte Gadia si l'ENT est en panne. E est
@@ -128,6 +131,8 @@ on_exit() {
 . "$(script_dir)/mail.sh"
 # shellcheck source-path=SCRIPTDIR source=solver.sh
 . "$(script_dir)/solver.sh"
+# shellcheck source-path=SCRIPTDIR source=weather.sh
+. "$(script_dir)/weather.sh"
 # shellcheck source-path=SCRIPTDIR source=signin.sh
 . "$(script_dir)/signin.sh"
 
@@ -787,6 +792,7 @@ doctor() {
   report_backups
   report_mail
   report_solver
+  report_weather
   report_sign_in
   report_admins
 
@@ -834,7 +840,7 @@ case "$command" in
     check_docker
     restore "$@"
     ;;
-  start | stop | logs | status | doctor | backup | update | reset | admin | mail | solver | sign-in)
+  start | stop | logs | status | doctor | backup | update | reset | admin | mail | solver | weather | sign-in)
     check_docker
     check_installed
     case "$command" in
@@ -861,6 +867,7 @@ case "$command" in
       admin) manage_admins "$@" ;;
       mail) set_mail "$@" ;;
       solver) set_solver "$@" ;;
+      weather) set_weather "$@" ;;
       sign-in) manage_sign_in "$@" ;;
     esac
     ;;
