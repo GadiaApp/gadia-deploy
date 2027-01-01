@@ -148,6 +148,14 @@ Tout se trouve dans `/opt/gadia` :
 
 Avec un proxy existant, celui-ci doit envoyer les requêtes vers `http://127.0.0.1:3333` et indiquer l'adresse du visiteur dans l'en-tête `X-Forwarded-For`. S'il y a un second proxy devant lui, ajouter son adresse dans `gadia.env` : `TRUSTED_PROXIES=loopback,uniquelocal,192.0.2.10`. Sinon, toute l'école partage une seule limite de débit.
 
+Ce proxy doit aussi accepter les scans des questionnaires papier, qui font jusqu'à 100 Mo, et laisser trois minutes pour les envoyer. Nginx s'arrête à 1 Mo si rien n'est réglé. Dans le bloc `server` de Gadia :
+
+```nginx
+client_max_body_size 110m;
+```
+
+Traefik coupe un envoi après 60 secondes : augmenter `respondingTimeouts.readTimeout` de son entrée HTTPS, par exemple à `180s`.
+
 ## Les écrans d'information
 
 Pour transformer un Raspberry Pi en écran du hall ou d'un étage, voir [`display/README.md`](display/README.md).

@@ -96,9 +96,10 @@ resources:
   web:
     requests: { cpu: 50m, memory: 128Mi }
     limits: { memory: 512Mi }
+  # Reading a scan of paper forms takes up to 700 MB, beside the worker itself
   worker:
     requests: { cpu: 50m, memory: 128Mi }
-    limits: { memory: 512Mi }
+    limits: { memory: 1Gi }
   # Backup and restoration
   tools:
     requests: { cpu: 50m, memory: 128Mi }
