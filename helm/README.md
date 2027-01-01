@@ -105,6 +105,7 @@ kubectl -n lycee exec deploy/gadia -c web -- node /app/ace.js solver:check
 - **Journaux** : le Gateway ou l'Ingress ne doit pas garder l'adresse `/api/auth/providers/<ent>/return`. Avec un ENT, elle contient un code qui ouvre un compte. Retirer la partie après `?` de ses journaux, ou ne pas noter cette adresse.
 - **HTTPS** : le Gateway ou l'Ingress s'en charge, et doit renvoyer HTTP vers HTTPS. L'en-tête HSTS est ajouté avec un Gateway ; avec un Ingress, le régler dans le contrôleur.
 - **Réseau** : seul le namespace de la route atteint Gadia. Si le Gateway répond depuis un autre namespace (`envoy-gateway-system` par exemple), l'indiquer dans `networkPolicy.from`. Gadia n'atteint que le DNS, la base et le port 443. Pour un S3 sur un autre port : `networkPolicy.egressPorts`. Ces règles demandent un réseau de cluster qui les applique.
+- **Scans** : un scan de questionnaires papier fait jusqu'à 100 Mo. Le Gateway ou l'Ingress doit l'accepter, et laisser trois minutes pour l'envoyer. Avec ingress-nginx, la limite est de 1 Mo par défaut : `route.ingress.annotations: { nginx.ingress.kubernetes.io/proxy-body-size: 110m }`. Le lire demande 1 Go de mémoire au `worker` : ne pas descendre en dessous dans `resources.worker`.
 - **Fichiers** : `helm uninstall` garde le volume. Le supprimer efface les fichiers de l'établissement.
 
 ## Sauvegarder
