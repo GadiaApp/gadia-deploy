@@ -9,6 +9,47 @@ permissions:
   contents: read
   packages: read
 
+# A new push to a pull request stops the tests of the former one
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
 jobs:
+  scope:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      release: ${{ steps.scope.outputs.release }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 2
+      - name: Only the numbers of a release, or anything else
+        id: scope
+        run: |
+          changed=$(git diff --name-only HEAD^1 HEAD)
+          echo "$changed"
+          release=true
+          [ -n "$changed" ] || release=false
+          if grep -qvxE 'versions\.json|helm/gadia/Chart\.yaml' <<<"$changed"; then release=false; fi
+          echo "release=$release" >>"$GITHUB_OUTPUT"
+
   tests:
+    needs: scope
+    if: needs.scope.outputs.release == 'false'
     uses: ./.github/workflows/tests.yml
+
+  # The tag of the release runs every test, on the image that it publishes
+  release:
+    needs: scope
+    if: needs.scope.outputs.release == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - run: scripts/build.sh
+      - run: tests/image.sh
