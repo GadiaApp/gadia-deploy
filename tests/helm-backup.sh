@@ -92,15 +92,24 @@ admin_sql "alter role \"$ns\" login"
 
 echo "5. A backup that is cut short does not block the next one"
 kubectl -n "$ns" exec deploy/gadia -c web -- sh -c 'head -c 300000000 /dev/urandom >/data/files/large'
-kubectl -n "$ns" create job cut --from=cronjob/gadia-backup >/dev/null
-for _ in $(seq 1 100); do
-  if [[ $(kubectl -n "$ns" logs job/cut -c send 2>/dev/null) = *Envoi* ]]; then break; fi
-  sleep 0.2
+complete=2
+cut=false
+# On a fast machine, the backup may end before the order to stop: it then counts
+for _ in 1 2 3 4 5; do
+  kubectl -n "$ns" create job cut --from=cronjob/gadia-backup >/dev/null
+  for _ in $(seq 1 100); do
+    if [[ $(kubectl -n "$ns" logs job/cut -c send 2>/dev/null) = *Envoi* ]]; then break; fi
+    sleep 0.2
+  done
+  kubectl -n "$ns" delete job cut --cascade=foreground --timeout 90s >/dev/null
+  after=$(snapshots)
+  if [ "$after" = "$complete" ]; then cut=true && break; fi
+  complete=$after
 done
-kubectl -n "$ns" delete job cut --grace-period=1 >/dev/null
+[ "$cut" = true ] || fail "the backup should have been cut short"
 kubectl -n "$ns" exec deploy/gadia -c web -- rm /data/files/large
 back_up "$ns" || fail "the next backup should succeed"
-[ "$(snapshots)" = 3 ] || fail "only the complete ones should count"
+[ "$(snapshots)" = $((complete + 1)) ] || fail "only the complete ones should count"
 
 echo "6. Another server took over the destination"
 restic_reader "$ns" version >/dev/null
